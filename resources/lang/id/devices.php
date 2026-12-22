@@ -71,6 +71,8 @@ return [
     'pull_explainer' => 'Template tidak langsung datang. Perintah menunggu di antrean sampai terminal menghubungi server, lalu template diunggah - biasanya dalam satu menit jika perangkat online.',
     'pull_queued' => ':count perintah diantrekan untuk :device. Template akan muncul di sini saat terminal menjawab.',
     'pull_nothing_queued' => 'Tidak ada yang diantrekan - penarikan yang sama masih menunggu untuk perangkat itu.',
+    'upload_queued' => ':users pengguna (:admins admin) dan :fingerprints sidik jari diantrekan untuk :device.',
+    'upload_nothing_queued' => 'Tidak ada pengguna yang diantrekan untuk perangkat ini.',
     'push_queued' => ':count sidik jari diantrekan untuk :device.',
     'push_nothing_queued' => 'Tidak ada yang dikirim - perangkat sudah punya semua template (:skipped terkini).',
 ];

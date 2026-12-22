@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\Log;
  * recognised on the others in the same office.
  *
  * Deliberately manual: nothing in the sync path calls this. It runs only when
- * someone asks for it, from the UI or from `php artisan fingerprints:push`.
+ * someone asks for it, from the UI (including the full user upload, see
+ * Device::uploadUsers) or from `php artisan fingerprints:push`.
  * Pushing templates rewrites biometric data on a live terminal, and doing that
  * automatically on every roster sync is not a decision this service should make
  * on its own.
@@ -36,9 +37,11 @@ class PushFingerprintsService
      * this device is missing (or holds a different version of).
      *
      * @param array<int, string|int>|null $pins limit to these employees
+     * @param bool $resend also send templates our records say the device holds;
+     *                     those records go stale when a terminal is wiped
      * @return array{candidates: int, commands: int, skipped: int}
      */
-    public function toDevice(Device $device, ?array $pins = null): array
+    public function toDevice(Device $device, ?array $pins = null, bool $resend = false): array
     {
         // Decide what to send using metadata only; the templates themselves are
         // loaded one at a time when a command is actually built.
@@ -65,7 +68,7 @@ class PushFingerprintsService
         foreach ($templates as $template) {
             $key = "{$template->pin}/{$template->fid}";
 
-            if (($existing[$key] ?? null) === $template->template_hash) {
+            if (!$resend && ($existing[$key] ?? null) === $template->template_hash) {
                 $skipped++;
                 continue;
             }
@@ -101,6 +104,9 @@ class PushFingerprintsService
             ->where('idempresa', $device->idempresa)
             ->where('idoficina', $device->idoficina)
             ->valid()
+            // Zero-padded PINs are leftovers of duplicate users; sending them
+            // would bring the duplicate back (see DedupePaddedPinsService).
+            ->where('pin', 'not like', '0%')
             ->when($pins !== null, fn ($q) => $q->whereIn('pin', $pins))
             ->orderByDesc('captured_at')
             ->orderByDesc('id')

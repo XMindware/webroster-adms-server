@@ -706,9 +706,20 @@ public function monitor()
     {
         Log::info('Populate', ['id' => $id]);
         $device = Device::find($id);
+
+        if (!$device) {
+            return redirect()->route('devices.index')->with('error', __('devices.device_not_found'));
+        }
+
         try {
-            $device->populate();
-            return redirect()->route('devices.index')->with('success', 'Biométrico actualizado correctamente');
+            $result = $device->uploadUsers();
+
+            return redirect()->route('devices.index')->with(
+                $result['users'] > 0 ? 'success' : 'error',
+                $result['users'] > 0
+                    ? __('devices.upload_queued', $result + ['device' => $device->name ?: $device->serial_number])
+                    : __('devices.upload_nothing_queued')
+            );
         } catch (\Exception $e) {
             return redirect()->route('devices.index')->with('error', 'Error al actualizar biométrico');
         }

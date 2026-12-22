@@ -69,6 +69,8 @@ return [
     'pull_explainer' => 'Templates do not arrive immediately. The command waits in the queue until the terminal next polls the server, and the templates are uploaded after that - usually within a minute for an online device.',
     'pull_queued' => ':count command(s) queued for :device. Templates will appear here as the terminal answers.',
     'pull_nothing_queued' => 'Nothing queued - an identical pull is already pending for that device.',
+    'upload_queued' => ':users user(s) (:admins admin) and :fingerprints fingerprint(s) queued for :device.',
+    'upload_nothing_queued' => 'No users were queued for this device.',
     'push_queued' => ':count fingerprint(s) queued for :device.',
     'push_nothing_queued' => 'Nothing to send - the device already holds every stored template (:skipped up to date).',
 ];
