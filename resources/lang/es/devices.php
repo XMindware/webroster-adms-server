@@ -71,6 +71,8 @@ return [
     'pull_explainer' => 'Las huellas no llegan de inmediato. El comando espera en la cola hasta que el biométrico consulte al servidor, y las plantillas se suben después: normalmente en menos de un minuto si el equipo está en línea.',
     'pull_queued' => ':count comando(s) encolado(s) para :device. Las huellas aparecerán aquí conforme el biométrico responda.',
     'pull_nothing_queued' => 'No se encoló nada: ya hay una descarga idéntica pendiente para ese biométrico.',
+    'upload_queued' => ':users usuario(s) (:admins admin) y :fingerprints huella(s) encolados para :device.',
+    'upload_nothing_queued' => 'No se encoló ningún usuario para este biométrico.',
     'push_queued' => ':count huella(s) encolada(s) para :device.',
     'push_nothing_queued' => 'Nada que enviar: el biométrico ya tiene todas las plantillas guardadas (:skipped al día).',
 ];

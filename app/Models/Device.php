@@ -111,7 +111,8 @@ class Device extends Model
 
     public function pendingCommands()
     {
-        return $this->commands()->pending()->get();
+        // Oldest first: a user must reach the terminal before their fingerprints.
+        return $this->commands()->pending()->orderBy('id')->get();
     }
 
     public function populate($employees = null)
@@ -124,6 +125,36 @@ class Device extends Model
             \Log::error($e->getMessage());
             return 0;
         }
+    }
+
+    /**
+     * Full upload of the office roster to this terminal: every user, with
+     * admin rights for those flagged is_device_admin, then their stored
+     * fingerprints. Everything is re-sent, so it also refills a wiped or
+     * replaced terminal.
+     *
+     * @return array{users: int, admins: int, fingerprints: int}
+     */
+    public function uploadUsers(): array
+    {
+        $employees = Agente::where('idempresa', $this->idempresa)
+            ->where('idoficina', $this->idoficina)
+            ->get();
+
+        $users = $this->populate($employees);
+
+        if ($users === 0) {
+            return ['users' => 0, 'admins' => 0, 'fingerprints' => 0];
+        }
+
+        // As strings: MySQL would match pin '0001' against the integer 1.
+        $pins = $employees->map(fn (Agente $a) => (string) $a->idagente)->all();
+
+        return [
+            'users' => $users,
+            'admins' => $employees->filter(fn (Agente $a) => $a->is_device_admin)->count(),
+            'fingerprints' => $this->pushFingerprints($pins, true)['commands'],
+        ];
     }
 
     /**
@@ -210,12 +241,13 @@ class Device extends Model
      * PushFingerprintsService.
      *
      * @param array<int, string|int>|null $pins
+     * @param bool $resend send even what the terminal is recorded as holding
      * @return array{candidates: int, commands: int, skipped: int}
      */
-    public function pushFingerprints(?array $pins = null)
+    public function pushFingerprints(?array $pins = null, bool $resend = false)
     {
         try {
-            return app(PushFingerprintsService::class)->toDevice($this, $pins);
+            return app(PushFingerprintsService::class)->toDevice($this, $pins, $resend);
         } catch (\Exception $e) {
             \Log::error('pushFingerprints failed: ' . $e->getMessage(), ['device_id' => $this->id]);
 
