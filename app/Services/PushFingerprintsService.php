@@ -104,6 +104,9 @@ class PushFingerprintsService
             ->where('idempresa', $device->idempresa)
             ->where('idoficina', $device->idoficina)
             ->valid()
+            // Zero-padded PINs are leftovers of duplicate users; sending them
+            // would bring the duplicate back (see DedupePaddedPinsService).
+            ->where('pin', 'not like', '0%')
             ->when($pins !== null, fn ($q) => $q->whereIn('pin', $pins))
             ->orderByDesc('captured_at')
             ->orderByDesc('id')
