@@ -46,6 +46,7 @@ Route::middleware(['auth'])
         Route::get('devices-log', 'deviceLog')->name('devices.deviceLog');
         Route::get('finger-log', 'fingerLog')->name('devices.fingerLog');
         Route::get('fingerprints', 'fingerprints')->name('devices.fingerprints');
+        Route::get('received-employees', 'receivedEmployees')->name('devices.receivedEmployees');
         Route::get('attendance', 'attendance')->name('devices.attendance');
         Route::get('devices/delete/employee', 'deleteEmployeeRecord')->name('devices.deleteEmployeeRecord');
         Route::post('devices/delete/employee', 'runDeleteFingerRecord')->name('devices.runDeleteFingerRecord');

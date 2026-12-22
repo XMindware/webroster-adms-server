@@ -11,6 +11,9 @@ use App\Services\UpdateChecadaService;
 use Illuminate\Http\Request;
 use App\Models\Agente;
 use App\Models\Device;
+use App\Models\DeviceEmployee;
+use App\Models\FacePhoto;
+use App\Models\FaceTemplate;
 use App\Models\Oficina;
 use App\Models\Attendance;
 use App\Models\Command;
@@ -81,6 +84,57 @@ class DeviceController extends Controller
         }
 
         return null;
+    }
+
+    /**
+     * Employees each terminal has uploaded, next to the office roster. Without
+     * a device it is a summary of every terminal; with one, its full list.
+     */
+    public function receivedEmployees(Request $request)
+    {
+        // Not eager loaded: Device::oficina() depends on each row's idempresa.
+        $devices = Device::orderBy('name')->get();
+        $device = $request->filled('device_id')
+            ? $devices->firstWhere('id', (int) $request->query('device_id'))
+            : null;
+
+        if ($device === null) {
+            $received = DeviceEmployee::get(['sn', 'pin', 'last_received_at'])->groupBy('sn');
+
+            return view('devices.received_employees', compact('devices', 'device', 'received'));
+        }
+
+        $sn = $device->serial_number;
+        $roster = Agente::where('idempresa', $device->idempresa)
+            ->where('idoficina', $device->idoficina)
+            ->orderBy('idagente')
+            ->get();
+        $rosterIds = $roster->pluck('idagente')->flip();
+
+        // Counted by exact PIN text; the "p" stops PHP merging or casting keys.
+        $key = fn ($row) => 'p' . $row->pin;
+        $fingers = FingerprintTemplate::where('sn', $sn)->valid()->get(['pin', 'fid'])->countBy($key);
+        $faces = FaceTemplate::where('sn', $sn)->valid()->get(['pin'])
+            ->concat(FacePhoto::where('sn', $sn)->get(['pin']))->countBy($key);
+
+        $employees = DeviceEmployee::where('sn', $sn)->get()
+            ->sortBy([fn ($a, $b) => (int) $a->pin <=> (int) $b->pin, fn ($a, $b) => strcmp($a->pin, $b->pin)])
+            ->each(function (DeviceEmployee $e) use ($rosterIds, $fingers, $faces) {
+                $e->status = match (true) {
+                    $e->isPadded() => 'padded',
+                    $rosterIds->has($e->pin) => 'ok',
+                    default => 'unknown',
+                };
+                $e->fingers = $fingers->get('p' . $e->pin, 0);
+                $e->hasFace = $faces->has('p' . $e->pin);
+            })
+            ->values();
+
+        $receivedIds = $employees->map(fn (DeviceEmployee $e) => $e->plainPin())->flip();
+        $missing = $roster->reject(fn (Agente $a) => $receivedIds->has((string) $a->idagente))->values();
+        $counts = $employees->countBy('status');
+
+        return view('devices.received_employees', compact('devices', 'device', 'employees', 'missing', 'counts'));
     }
 
     /**
