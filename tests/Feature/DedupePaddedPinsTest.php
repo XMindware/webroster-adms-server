@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Agente;
 use App\Models\Command;
 use App\Models\Device;
+use App\Models\DeviceEmployee;
 use App\Models\FaceTemplate;
 use App\Models\FingerprintTemplate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -130,6 +131,52 @@ class DedupePaddedPinsTest extends TestCase
         $this->dedupe();
         $this->assertSame([], $this->pending());
         $this->assertSame(['1'], FingerprintTemplate::pluck('pin')->map(fn ($p) => (string) $p)->all());
+    }
+
+    private function received(string $pin): void
+    {
+        DeviceEmployee::create(['sn' => 'SN-1', 'pin' => $pin, 'last_received_at' => '2026-12-20']);
+    }
+
+    public function test_it_resends_the_plain_user_when_the_terminal_lists_only_the_padded_one(): void
+    {
+        $this->agente();
+        $this->sent('1'); // confirmed, but before the terminal listed its users
+        $this->finger('1');
+        $this->finger('0001');
+        $this->received('0001');
+
+        $this->dedupe();
+        $pending = $this->pending();
+        $this->assertCount(2, $pending);
+        $this->assertStringStartsWith("DATA UPDATE USERINFO PIN=1\t", $pending[0]);
+        $this->assertStringStartsWith("DATA UPDATE FINGERTMP PIN=1\t", $pending[1]);
+
+        $this->terminalRuns();
+        $this->dedupe();
+        $this->assertSame(['DATA DELETE USERINFO PIN=0001'], $this->pending());
+
+        $this->terminalRuns();
+        $this->assertDatabaseMissing('device_employees', ['pin' => '0001']);
+        $this->dedupe();
+        $this->assertSame([], $this->pending());
+    }
+
+    public function test_received_users_without_enrolment_are_held_unless_included(): void
+    {
+        $this->agente();
+        $this->received('0001');
+
+        $this->dedupe();
+        $this->assertSame([], $this->pending());
+
+        $this->dedupe('--apply --include-unknown');
+        $this->assertCount(1, $this->pending());
+        $this->assertStringStartsWith("DATA UPDATE USERINFO PIN=1\t", $this->pending()[0]);
+
+        $this->terminalRuns();
+        $this->dedupe('--apply --include-unknown');
+        $this->assertSame(['DATA DELETE USERINFO PIN=0001'], $this->pending());
     }
 
     public function test_it_never_deletes_when_the_terminal_refuses_the_copy(): void
