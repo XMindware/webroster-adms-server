@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Agente;
 use App\Models\Command;
 use App\Models\Device;
+use App\Models\DeviceEmployee;
 use App\Models\FacePhoto;
 use App\Models\FaceTemplate;
 use App\Models\FingerprintTemplate;
@@ -57,15 +58,19 @@ class DedupePaddedPinsService
             ->concat(FacePhoto::where('sn', $device->serial_number)->get(['pin', 'captured_at']))
             ->groupBy(fn ($t) => 'p' . $t->pin);
 
+        // Users the terminal itself reported holding.
+        $received = DeviceEmployee::where('sn', $device->serial_number)->get(['pin', 'last_received_at'])
+            ->keyBy(fn ($e) => 'p' . $e->pin);
+
         // Collection keys are prefixed because PHP turns "1" into an int key.
-        return $userCommands->keys()->concat($prints->keys())->concat($faces->keys())
+        return $userCommands->keys()->concat($prints->keys())->concat($faces->keys())->concat($received->keys())
             ->map(fn ($key) => substr($key, 1))
             ->uniqueStrict() // loosely, "0001" == "1"
             ->filter(fn (string $pin) => preg_match('/^0+[1-9]\d*$/', $pin) === 1)
             ->filter(fn (string $pin) => $only === null || in_array(ltrim($pin, '0'), $only, true))
             ->sort()
             ->map(function (string $pin) use (
-                $device, $apply, $dropFaces, $includeUnknown, $userCommands, $prints, $faces
+                $device, $apply, $dropFaces, $includeUnknown, $userCommands, $prints, $faces, $received
             ) {
                 $keep = ltrim($pin, '0');
                 $none = collect();
@@ -82,7 +87,9 @@ class DedupePaddedPinsService
                     $prints->get("p$pin", $none),
                     $prints->get("p$keep", $none),
                     $faces->get("p$pin", $none),
-                    $faces->get("p$keep", $none)
+                    $faces->get("p$keep", $none),
+                    $received->get("p$pin"),
+                    $received->get("p$keep")
                 );
 
                 return compact('pin', 'keep', 'action', 'detail');
@@ -105,7 +112,9 @@ class DedupePaddedPinsService
         Collection $paddedPrints,
         Collection $plainPrints,
         Collection $paddedFaces,
-        Collection $plainFaces
+        Collection $plainFaces,
+        ?DeviceEmployee $paddedReceived,
+        ?DeviceEmployee $plainReceived
     ): array {
         // An unsent upload of the padded PIN would recreate the duplicate.
         $unsent = $paddedCommands->filter(fn ($c) => $c->verb === 'UPDATE' && $c->executed_at === null);
@@ -122,7 +131,8 @@ class DedupePaddedPinsService
         if ($last !== null && $last->verb === 'DELETE') {
             if ($last->completed_at !== null) {
                 $seenAgain = $paddedPrints->concat($paddedFaces)
-                    ->contains(fn ($t) => $t->captured_at !== null && $t->captured_at->gt($last->completed_at));
+                    ->contains(fn ($t) => $t->captured_at !== null && $t->captured_at->gt($last->completed_at))
+                    || $paddedReceived?->last_received_at?->gt($last->completed_at);
 
                 if (!$seenAgain) {
                     if ($apply) {
@@ -152,6 +162,13 @@ class DedupePaddedPinsService
             return $this->delete($device, $pin, $apply, 'employee was removed from the office');
         }
 
+        // If the terminal has since listed the padded user but never the plain
+        // one, anything recorded earlier for the plain PIN proves nothing.
+        $listedAt = $plainReceived === null ? $paddedReceived?->last_received_at : null;
+        $outdated = fn ($at) => $listedAt !== null && $at !== null && $listedAt->gt($at);
+        $plainPrints = $plainPrints->reject(fn ($t) => $outdated($t->captured_at));
+        $plainFaces = $plainFaces->reject(fn ($t) => $outdated($t->captured_at));
+
         if ($paddedFaces->isNotEmpty() && $plainFaces->isEmpty() && !$dropFaces) {
             return [self::HELD, "face enrolled only under $pin; enrol it under $keep, or use --drop-faces"];
         }
@@ -167,7 +184,8 @@ class DedupePaddedPinsService
         $waiting = [];
 
         $plain = $plainCommands->last();
-        if ($plain === null || $plain->verb !== 'UPDATE' || $plain->failed_at !== null) {
+        if ($plain === null || $plain->verb !== 'UPDATE' || $plain->failed_at !== null
+            || $outdated($plain->completed_at)) {
             $queued[] = "user $keep";
             if ($apply && $device->populate(collect([$agente])) !== 1) {
                 return [self::HELD, "could not queue user $keep"];
@@ -191,16 +209,16 @@ class DedupePaddedPinsService
                 ->orderByDesc('id')
                 ->first();
 
-            if ($copy !== null && $copy->completed_at !== null) {
+            if ($copy !== null && $copy->completed_at !== null && !$outdated($copy->completed_at)) {
                 continue;
             }
 
-            if ($copy !== null && $copy->failed_at === null) {
+            if ($copy !== null && $copy->completed_at === null && $copy->failed_at === null) {
                 $waiting[] = "finger {$print->fid}";
                 continue;
             }
 
-            $queued[] = "finger {$print->fid}" . ($copy !== null ? ' (refused before)' : '');
+            $queued[] = "finger {$print->fid}" . ($copy?->failed_at !== null ? ' (refused before)' : '');
             if ($apply) {
                 $this->copyPrint($device, $print->id, $keep);
             }
