@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Agente;
 use App\Models\Command;
 use App\Models\Device;
+use App\Models\DeviceEmployee;
 use App\Models\FacePhoto;
 use App\Models\FaceTemplate;
 use App\Models\FingerprintTemplate;
@@ -64,10 +65,15 @@ class FingerprintIngestService
         }
 
         $touchedPins = [];
+        $users = [];
 
         foreach ($records as $record) {
             if ($record['kind'] === 'user') {
                 $result['users']++;
+                if ($record['pin'] !== '') {
+                    // Prefixed: PHP would turn the key "1" into an int.
+                    $users['p' . $record['pin']] = $record;
+                }
                 continue;
             }
 
@@ -124,6 +130,8 @@ class FingerprintIngestService
             }
         }
 
+        $this->storeUsers($sn, $users);
+
         foreach (array_keys($touchedPins) as $pin) {
             $this->refreshAgenteFingerprintIndex($device, (string) $pin);
         }
@@ -133,6 +141,37 @@ class FingerprintIngestService
         }
 
         return $result;
+    }
+
+    /**
+     * Remember which employees the terminal says it holds. The password and
+     * card in the record are deliberately not kept.
+     *
+     * @param array<string, array<string, mixed>> $users
+     */
+    protected function storeUsers(string $sn, array $users): void
+    {
+        $now = now();
+
+        $rows = array_map(fn (array $user) => [
+            'sn' => $sn,
+            'pin' => $user['pin'],
+            // Terminals do not always send valid UTF-8.
+            'name' => mb_substr(mb_scrub((string) $user['name'], 'UTF-8'), 0, 255),
+            'privilege' => is_numeric($user['privilege']) ? (int) $user['privilege'] : null,
+            'last_received_at' => $now,
+        ], array_values($users));
+
+        try {
+            foreach (array_chunk($rows, 500) as $chunk) {
+                DeviceEmployee::upsert($chunk, ['sn', 'pin'], ['name', 'privilege', 'last_received_at']);
+            }
+        } catch (Throwable $e) {
+            Log::error('FingerprintIngestService: failed to store employees', [
+                'sn' => $sn,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**
