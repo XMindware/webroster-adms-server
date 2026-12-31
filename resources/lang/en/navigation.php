@@ -11,6 +11,7 @@ return [
     'finger_log' => 'Finger Log',
     'fingerprints' => 'Fingerprints',
     'pull_fingerprints' => 'Pull Fingerprints',
+    'received_employees' => 'Employees Received',
     'logout' => 'Logout',
     'login' => 'Login',
     'registration' => 'Registration',

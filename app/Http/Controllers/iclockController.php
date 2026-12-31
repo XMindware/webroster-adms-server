@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 use App\Models\Attendance;
 use App\Models\Command;
 use App\Models\Device;
+use App\Models\DeviceEmployee;
 use App\Models\DeviceLog;
 use App\Models\Fingerprint;
 use App\Models\LogEntry;
@@ -224,6 +225,12 @@ class iclockController extends Controller
                     'failed_at' => $succeeded ? $command->failed_at : now(),
                     'response' => trim((string) $body),
                 ])->save();
+
+                // The terminal no longer holds this user, so stop listing it.
+                if ($succeeded && $device !== null
+                    && preg_match('/DATA DELETE USERINFO PIN=(\d+)/', $command->data, $m)) {
+                    DeviceEmployee::where('sn', $device->serial_number)->where('pin', $m[1])->delete();
+                }
 
                 Log::info('deviceCommand: command acknowledged', [
                     'command_id' => $command->id,

@@ -5,7 +5,6 @@ return [
     'create_device' => 'Buat Perangkat',
     'edit_device' => 'Edit Perangkat',
     'monitor_status' => 'Status Monitor',
-    'update_selected' => 'Perbarui yang Dipilih',
     'restart' => 'Restart',
     'restart_confirm' => 'Apakah Anda yakin ingin me-restart perangkat ini?',
     
@@ -71,6 +70,44 @@ return [
     'pull_explainer' => 'Template tidak langsung datang. Perintah menunggu di antrean sampai terminal menghubungi server, lalu template diunggah - biasanya dalam satu menit jika perangkat online.',
     'pull_queued' => ':count perintah diantrekan untuk :device. Template akan muncul di sini saat terminal menjawab.',
     'pull_nothing_queued' => 'Tidak ada yang diantrekan - penarikan yang sama masih menunggu untuk perangkat itu.',
+    'upload_queued' => ':users pengguna (:admins admin) dan :fingerprints sidik jari diantrekan untuk :device.',
+    'upload_nothing_queued' => 'Tidak ada pengguna yang diantrekan untuk perangkat ini.',
     'push_queued' => ':count sidik jari diantrekan untuk :device.',
     'push_nothing_queued' => 'Tidak ada yang dikirim - perangkat sudah punya semua template (:skipped terkini).',
+
+    // Employees received
+    'received_title' => 'Karyawan yang diterima dari perangkat',
+    'received_help' => 'Ini adalah karyawan yang dikirim setiap perangkat ke server ini. Perangkat mengirim daftarnya beberapa saat setelah diminta, tidak langsung.',
+    'all_devices' => 'Semua perangkat',
+    'received' => 'Diterima',
+    'duplicates' => 'Duplikat',
+    'last_received' => 'Terakhir diterima',
+    'view_list' => 'Lihat daftar',
+    'request_employees' => 'Minta data karyawan dari perangkat',
+    'status' => 'Status',
+    'privilege_admin' => 'Admin',
+    'fingers' => 'Sidik jari',
+    'face' => 'Wajah',
+    'on_file' => 'Tersimpan',
+    'status_ok' => 'Ada di daftar kantor',
+    'status_padded' => 'Duplikat dari :pin',
+    'status_unknown' => 'Tidak ada di daftar kantor',
+    'missing_title' => 'Ada di daftar kantor, belum diterima dari perangkat ini',
+    'none_missing' => 'Semua karyawan di daftar kantor sudah diterima.',
+    'none_received' => 'Perangkat ini belum mengirim karyawan.',
+    'never' => 'Belum pernah',
+
+    // Device list
+    'group_by_office' => 'Kelompokkan per kantor',
+    'no_office' => 'Tanpa kantor',
+
+    // Monitor
+    'monitor_delayed' => 'Terlambat',
+    'monitor_never' => 'Belum pernah terhubung',
+    'monitor_last_seen' => 'Terakhir terlihat',
+    'monitor_with_desfases' => 'dengan selisih waktu hari ini',
+    'monitor_office_time' => 'Waktu kantor',
+    'monitor_no_timezone' => 'Tanpa zona waktu',
+    'monitor_updated' => 'Diperbarui',
+    'monitor_stale' => 'Server tidak merespons',
 ];

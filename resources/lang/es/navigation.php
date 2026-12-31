@@ -11,6 +11,7 @@ return [
     'finger_log' => 'Registro de Huella',
     'fingerprints' => 'Huellas Digitales',
     'pull_fingerprints' => 'Descargar Huellas',
+    'received_employees' => 'Empleados Recibidos',
     'logout' => 'Cerrar Sesión',
     'login' => 'Iniciar Sesión',
     'registration' => 'Registro',

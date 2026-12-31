@@ -11,6 +11,7 @@ return [
     'finger_log' => 'Log Sidik Jari',
     'fingerprints' => 'Sidik Jari',
     'pull_fingerprints' => 'Tarik Sidik Jari',
+    'received_employees' => 'Karyawan Diterima',
     'logout' => 'Keluar',
     'login' => 'Masuk',
     'registration' => 'Pendaftaran',
