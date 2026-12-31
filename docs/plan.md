@@ -43,6 +43,8 @@ The core protocol and biometric logic is solid and partly tested. Everything aro
 - `device_logs` and log files store full request payloads with no retention policy.
 - The admin UI depends on outdated CDN assets and has no shared components.
 
+**Audit of `main` at `df64b3b` (Dec 31, 2026).** PRs #110–#118 (empresa agents API, device admins, zero-padded PIN dedupe, received-employees page, devices and monitor pages) merged straight to `main` without the review pipeline and are probably in production. They added three migrations, including a BIGINT widening of `attendances.employee_id`. They made S3, S5 and S7 worse, and the audits found new findings N1–N9 (Security workstream) and stability items R1–R12 (Coding workstream). `/iclock` handshake and response bodies did not change, but device command contents did (unpadded PINs, `Pri` from `is_device_admin`, command order), without byte-exact contract tests or a canary.
+
 ## Target architecture
 
 &#91;embedded content: target architecture · 3 entry points, 4 layers\]
@@ -63,10 +65,10 @@ You set each phase's goal; the Ruflo coordinator breaks it into tasks for the sp
 | --- | --- | --- |
 | 001 | Upgrade path | PHP 8.2 → 8.4 and Laravel 10 → 11 → 12 → 13, one major per PR. Keep the current folder layout during the upgrade; adopting Laravel 11's slimmer structure is optional and later. |
 | 002 | Device protocol isolation | Move `/iclock/*` out of `routes/web.php` into `routes/device.php` with a minimal middleware group: no session, cookies or CSRF. Add a device-auth middleware that admits only registered, enabled serial numbers, plus rate limiting. |
-| 003 | Split the large controllers | `iclockController` → handshake, record-ingest, command-queue and query-data handlers. `DeviceController` → devices, offices, attendance, biometrics and monitor controllers. Protocol responses must stay byte-identical. |
-| 004 | Background work | Move biometric ingest and WebRoster pushes onto a real queue (Redis or the database driver; today `QUEUE_CONNECTION=sync`) so clocks get fast responses. |
-| 005 | Data retention | `device_logs`, `log_entries` and `finger_log` become prunable models with a retention window. Logs keep metadata only, never payloads. |
-| 006 | Authorization | Roles (admin, operator, viewer) via Laravel policies, optionally scoped per empresa. |
+| 003 | Split the large controllers | `iclockController` → handshake, record-ingest, command-queue and query-data handlers. `DeviceController` → devices, offices, attendance, biometrics and monitor controllers. Protocol responses must stay byte-identical. Scope includes the `devicecmd` delete-ack hook on `device_employees` and the dedupe command types (`dedupe_delete`, `dedupe_fingertmp`). |
+| 004 | Background work | Move biometric ingest and WebRoster pushes onto a real queue (Redis or the database driver; today `QUEUE_CONNECTION=sync`) so clocks get fast responses. Scope includes command queueing from `Device::uploadUsers()` and `makeAdmin()`, overlap guards on scheduled commands and explicit timeouts on every WebRoster HTTP call. |
+| 005 | Data retention | `device_logs`, `log_entries` and `finger_log` become prunable models with a retention window. Logs keep metadata only, never payloads. Also `device_employees`, which holds employee names per terminal. |
+| 006 | Authorization | Roles (admin, operator, viewer) via Laravel policies, optionally scoped per empresa. Audit logs record the acting user's id, not their email (today `AgentesController::setAdmin`). |
 | 007 | Biometric data at rest | Encrypt fingerprint and face templates and the per-office WebRoster tokens with Laravel encrypted casts. Measure the ingest cost first. |
 
 The architect also reviews every PR that crosses a module boundary and keeps `docs/architecture.md` current.
@@ -90,6 +92,22 @@ The architect also reviews every PR that crosses a module boundary and keeps `do
 | S11 | Low | WebRoster per-office tokens stored in plain text | `oficinas.token` | Encrypted cast (ADR 007) |
 | S12 | Low | `/api/agentes/bulk-upsert` is unauthenticated and points to a method that doesn't exist | `routes/api.php` | Remove, or implement behind `empresa.key` |
 | S13 | Low | Outdated CDN scripts (jQuery 3.5.1) loaded without integrity hashes | `layouts/app.blade.php` | Bundle with Vite (Frontend workstream) |
+
+**Findings from the audit of `main` at `df64b3b`.** These are open in production. Details stay out of this public file; the security-auditor holds them. Severities are to be confirmed by the security-auditor.
+
+| ID | Severity | Finding | Where | Fix | Depends on |
+| --- | --- | --- | --- | --- | --- |
+| N1 | High | Employee names go into device command strings without sanitising protocol separators, so a crafted name can change the command a terminal runs | `PopulateEmployeesService.php:103` (and every builder of `DATA UPDATE USERINFO`) | Strip or reject control and separator characters in one shared command builder; contract test for the exact bytes | Contract tests (Testing 1) |
+| N2 | High | Empresa API keys have no scopes: any valid key can use the new write endpoint that grants terminal admin rights | `routes/api.php` (`POST /api/empresa/agentes/{idagente}/admin`), `empresa.key` middleware | Scoped keys (read vs. write), deny write by default, audit log per call | Open question on keeping setAdmin live |
+| N3 | Medium | `devicecmd` accepts acknowledgements from serial numbers the server doesn't know, and matches them against any device's commands, so recorded command state can be changed | `iclockController.php:204` | Ignore acks without a registered, enabled device | S2 enforcement (S2-E) |
+| N4 | Medium | The handshake returns exception text to the caller on errors | `iclockController.php:111` | Generic error response; log only the exception class. Device contract change: contract test first | Contract tests (Testing 1) |
+| N5 | Medium | `is_device_admin` is mass-assignable, so any fill path (sync, bulk upsert) could grant terminal admin | `app/Models/Agente.php` `$fillable` | Remove from `$fillable`; set only through `MakeAgentAdminService` | — |
+| N6 | Low | Database exceptions are logged with their bound values, which can include employee names and PINs | `FingerprintIngestService.php:169` | Log the exception class and SQLSTATE only | S3 (#106) |
+| N7 | High | `yajra/laravel-datatables` is installed but unused and has critical/high advisories | `composer.json` | Remove the package | — |
+| N8 | High | `composer audit` reports 89 advisories; most are fixed only by the platform upgrade | `composer.lock` | S4 (ADR 001); take patch-level fixes that don't need a major upgrade now; `composer audit` gate in CI | S4 |
+| N9 | Medium | `/iclock/upload-log` (and `/iclock/querydata` until #108 merges) sit behind CSRF, so terminals likely get 419 | `routes/web.php`, CSRF middleware | Exempt or remove per the S8 decision; long term, `routes/device.php` (ADR 002) | #108, S8 (#105) |
+
+**Worse on `main`:** S3 (new payload-adjacent logs, see N6), S5 (`GET devices/{id}/populate` now queues the whole roster plus every stored fingerprint) and S7 (new admin actions: device admin from the web and the API, the dedupe command, with no roles).
 
 **Add to CI:** `composer audit`, `npm audit`, secret scanning (for example gitleaks) and Larastan.
 
@@ -116,13 +134,43 @@ The architect also reviews every PR that crosses a module boundary and keeps `do
 | 1 | Security fixes S1, S2, S3, S5, S6, S8, S9, S12 | 1 | Security tests written first |
 | 2 | Production-safe Dockerfile and compose (S10) | 1 | — |
 | 3 | PHP 8.4 compatibility pass (deprecations, dependency bumps) | 2 | Characterization tests |
-| 4 | Laravel 11, then 12, then 13; Sanctum and DataTables package bumps | 2 | Item 3 |
+| 4 | Laravel 11, then 12, then 13; Sanctum bump (yajra DataTables is removed by N7, not bumped) | 2 | Item 3 |
 | 5 | `routes/device.php` + device-auth middleware (ADR 002) | 3 | Item 4 |
 | 6 | Split `iclockController` into handlers (ADR 003) | 3 | Contract tests |
 | 7 | Split `DeviceController`; `fill or delete the empty OficinasController and PushChecadasController stubs` | 3 | Item 4 |
 | 8 | Queue worker for ingest and WebRoster sync (ADR 004) | 3 | Item 6 |
 | 9 | Roles and policies (ADR 006, S7) | 3 | Item 7 |
 | 10 | Prunable logs and encrypted columns (ADR 005, 007, S11) | 3 | Item 8 |
+
+**Audit follow-ups (`main` at `df64b3b`), in order of risk to clocks in the field.** Each item is one branch from `staging`, after the sync (Roadmap). Changes on the `/iclock` path need a contract test first and a canary by serial number.
+
+Security fixes (findings in the Security workstream):
+
+- [ ] **S2-E** (High, `iclockController`, device-auth middleware): switch S2 from log-only to enforce. Depends on #107 merged in log-only mode (your decision), a week of log-only data and your confirmed serial list.
+- [ ] **N1** (High): one sanitising builder for device command strings. Depends on contract tests (Testing 1).
+- [ ] **N2** (High): scoped empresa keys; write scope required for setAdmin. Depends on the open question on keeping setAdmin live.
+- [ ] **N7** (High): remove `yajra/laravel-datatables`. Phase 1, alone on `composer.json`.
+- [ ] **N8** (High): patch-level `composer audit` fixes now; the rest with item 4. One PR at a time on `composer.json`.
+- [ ] **N5** (Medium): `is_device_admin` out of `$fillable`.
+- [ ] **N4** (Medium): generic handshake error. Depends on contract tests.
+- [ ] **N9** (Medium): CSRF on `/iclock/upload-log`. Depends on #108 and the S8 decision (#105).
+- [ ] **N3** (Medium): drop acks from unknown serials. Depends on S2-E.
+- [ ] **N6** (Low): log exception class and SQLSTATE only. Depends on #106.
+
+Stability fixes (R = reliability):
+
+- [ ] **R1** (High, migration `2026_12_22_000001`): the INT→BIGINT change on `attendances` copies the table and blocks punch inserts while it runs. If it hasn't run in production: run it by the runbook (Docs follow-ups) in a quiet window, with a low `lock_wait_timeout` or an online schema-change tool. Depends on the open question on whether it already ran.
+- [ ] **R2** (High, same migration `down()`): narrowing back to INT fails or truncates once larger IDs exist. Make `down()` a guarded no-op. Before the next `staging`→`main` promotion.
+- [ ] **R3** (High, `iclockController::receiveAttendanceRecords`): one bad punch line makes the whole batch fail, the clock resends it forever, and earlier lines are inserted again each time (no unique key). Per-line error handling plus a dedupe key on punches; then check production for duplicates from stuck periods. Depends on contract tests; the key is a large-table migration (R1 runbook).
+- [ ] **R4** (High, `app/Console/Kernel.php`, `SyncronizeAttendance`): the punch sync to WebRoster can overlap, has no limit and no HTTP timeout, so punches can be sent twice. `withoutOverlapping()`, chunking, `Http::timeout()` on every WebRoster call. Feeds ADR 004.
+- [ ] **R5** (High, `DedupePaddedPinsService`): no check that the padded user and the plain user are the same person before fingerprints are copied. Require a name match or proof that this server created the padded user.
+- [ ] **R6** (High, `DedupePaddedPinsService`): nothing confirms the plain user survives the delete of the padded one on every firmware. Query the terminal's users after the delete; no `--apply` beyond one serial until the canary passes (open question).
+- [ ] **R7** (Medium, `Device::pendingCommands()`, `GET devices/{id}/populate`): the populate GET now queues the whole roster and all fingerprints, and each poll loads every pending command. Limit in SQL; the POST comes with #104 (S5).
+- [ ] **R8** (Medium, `config/adms.php` `admin_privilege`): one global `Pri` value for every firmware, and a full upload resets admins set at the terminal. Per-device (or per-firmware) privilege; canary one serial.
+- [ ] **R9** (Medium, `iclockController::deviceCommand`): the delete-ack hook shares the loop's try, so one failure drops the remaining acks. Own try. Contract test first.
+- [ ] **R10** (Medium, `DeviceController::monitor`, `receivedEmployees`, `Device::getTimezoneDiscrepancyCount`): one query per device and unindexed scans on `attendances` every 30 s per open board. Index `(sn, created_at)` (R1 runbook), cache the board, limit `receivedEmployees`.
+- [ ] **R11** (Medium, `DeviceController::fixAttendance`): now sends the terminal's time instead of the server's, and calls WebRoster in the web request with no timeout. Depends on the open question on what "fix" should send.
+- [ ] **R12** (Low, `DedupePaddedPinsService`): concurrent runs never settle. Lock per device.
 
 ## Testing workstream
 
@@ -133,6 +181,14 @@ The architect also reviews every PR that crosses a module boundary and keeps `do
 3. **Access tests** for every route: guest is redirected, viewer gets 403 where needed, admin succeeds. They become the proof that S1, S5 and S7 are fixed.
 4. **Security regression tests:** one per finding, written failing first.
 5. **WebRoster integration** faked with `Http::fake`, covering timeouts, 401s and partial failures.
+
+**Audit follow-ups (`main` at `df64b3b`):**
+
+- [ ] **T1** Byte-exact contract tests for the command strings `main` changed: `DATA UPDATE USERINFO` (unpadded PIN, `Pri` for admin and normal users), `DATA UPDATE FINGERTMP`, `DATA DELETE USERINFO`, and the order of commands in a `getrequest` response. Today's tests use regex or `contains`. Blocks N1, N4, R3 and R9.
+- [ ] **T2** Access tests for `GET received-employees` and `POST agentes/{agente}/admin`, added on #104 (S5).
+- [ ] **T3** Failing regression tests for N1–N6 and N9, one per finding, before each fix.
+- [ ] **T4** Tests for R2–R12, starting with failure paths: a bad punch line in a batch, overlapping sync runs, a WebRoster timeout, a dedupe of two different people, a missing `device_employees` table during acks.
+- [ ] **T5** Re-run the suites of #99 and #109 on the new `staging` base after the sync; the merged trees of #100–#103 and #105–#108 are unchanged from the ones already tested.
 
 **CI changes:**
 
@@ -179,6 +235,12 @@ The architect also reviews every PR that crosses a module boundary and keeps `do
 | `docs/design-system.md` | Tokens, components, screen patterns | Phase 4 |
 | `CHANGELOG.md`, `CONTRIBUTING.md` | Release notes per merge to `main`; branch and PR rules | Phase 0, then ongoing |
 
+**Audit follow-ups (`main` at `df64b3b`):**
+
+- [ ] **D1** `docs/webroster-integration.md` and `docs/api/openapi.yaml`: `GET /api/empresa/agentes`, `GET /api/empresa/agentes/{idagente}` and `POST /api/empresa/agentes/{idagente}/admin`, with the key scopes from N2.
+- [ ] **D2** `docs/adms-protocol.md`: `ADMS_ADMIN_PRIVILEGE` and firmware differences, the admin `USERINFO` record, the `devicecmd` delete-ack hook, and the zero-padded PIN quirk (terminals compare PINs as text).
+- [ ] **D3** `docs/operations.md`: `employees:dedupe-pins` runbook (report first, one serial, check the terminal, then widen; until it runs, a removed employee's leftover zero-padded user stays on the terminal); migration deploy order (migrations before code); the large-table migration runbook for R1, R3 and R10 (row count, quiet window, lock timeout or online schema change, rollback by redeploying older code); monitoring of stuck clocks and the command queue.
+
 ## Roadmap
 
 &#91;embedded content: roadmap · 6 phases, Nov 2026 to Feb 2027\]
@@ -188,11 +250,20 @@ The dates are a proposal; adjust them to your availability for reviews. Each pha
 | Phase | Gate to pass |
 | --- | --- |
 | 0. Setup + baseline | CLAUDE.md, agents and plan committed; Pint, Larastan and `composer audit` running in CI; baseline tests green |
-| 1. Security hotfixes | S1–S3, S5, S6, S8, S9, S12 fixed with regression tests; security agent re-audit finds no Critical or High |
+| 1a. Sync `main` into `staging` | #119 merged; open PRs refreshed in the order below; no direct merges to `main` while Phase 1 is open |
+| 1. Security hotfixes | S1–S3, S5, S6, S8, S9, S12 fixed with regression tests; N1, N2 and N7 fixed or decided; R1 and R2 done; security agent re-audit finds no Critical or High |
 | 2. PHP 8.4 + Laravel 13 | Full suite green on PHP 8.4 and MySQL; one week on staging with real clocks; deployed before Dec 31 |
 | 3. Refactor + tests | ADRs 002–007 implemented; contract tests unchanged; coverage targets met |
 | 4. Frontend redesign | Mockups approved; no CDN assets; accessibility score 90+ |
 | 5. Docs | Every file in the docs set exists and matches the code |
+
+**Phase 1a steps (sync `main` into `staging`):**
+
+- [ ] Merge #119 (`chore/sync-main-into-staging`, a `--no-ff` merge of `main` into `staging`; files identical to `main` at `df64b3b`, nothing staging-only lost).
+- [ ] Refresh the open PRs from `staging` one at a time, re-running the suite after each, because #100, #101, #104, #105 and #107 all touch `routes/web.php`: #99 → #100 (S1) → #101 (S9) → #102 (S12) → #103 (S6) → #104 (S5) → #105 (S8) → #106 (S3) → #107 (S2) → #108 (CSRF) → #109 (docs).
+- [ ] #104: resolve the conflict in `resources/views/devices/index.blade.php` by hand (POST forms on `main`'s new layout), add T2, get a fresh security review. Land it early: populate is now a heavy action.
+- [ ] #106 and #107: re-review against the new code paths (`device_employees` writes for any serial number, N6).
+- [ ] Promote `staging` to `main` only through the normal gate, after R2 and the migration runbook (D3).
 
 ## Repo setup for the swarm
 
@@ -284,6 +355,8 @@ The biggest risk is breaking clocks in the field. Every change on the device pat
 | Agents make plausible but wrong changes in code they don't understand | Small PRs, tests first, architect and security review, you merge |
 | Secrets or biometric data reach the agents | No production `.env`, database dumps or log files in the repo or the sandbox; fixtures use fake templates |
 | Plan usage limits slow the swarm | Max 6 agents; run phases one after another, not all at once |
+| A migration on a large table (`attendances`) blocks punch uploads while it runs | Large-table runbook (D3); migrations before code; rollback by redeploying older code, not by `down()` (R2) |
+| Changes reach `main` without the review pipeline again (as #110–#118 did) | All work goes through `staging` PRs; you pause direct merges to `main` (open question) |
 
 **Open questions for you:**
 
@@ -293,6 +366,15 @@ The biggest risk is breaking clocks in the field. Every change on the device pat
 - [ ] Is the Indonesian translation needed, or is it left over from the upstream project?
 - [ ] Where does production run (Docker on a VPS, shared hosting...), and who deploys?
 - [ ] What retention period and consent rules apply to biometric data for your clients? Biometrics are sensitive personal data; confirm obligations under Mexican data-protection law with counsel.
+
+**Open questions from the audit of `main` at `df64b3b`:**
+
+- [ ] Has the BIGINT migration on `attendances.employee_id` already run in production, and how many rows does `attendances` have? (R1)
+- [ ] Do you approve a one-serial canary before any `employees:dedupe-pins --apply` beyond that device? (R6)
+- [ ] Should "fix check-in" send WebRoster the terminal's time or the server's receive time? (R11)
+- [ ] Will you pause direct merges to `main` until `staging` matches it and Phase 1 is done? (Phase 1a)
+- [ ] Do the device-admin actions (empresa API and web) stay live before N1 and N2 are fixed, or are they turned off until then? (N1, N2)
+- [ ] Does a merge to `staging` auto-deploy a server that runs migrations? (R1, D3)
 
 ## Sources
 
