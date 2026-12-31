@@ -5,7 +5,6 @@ return [
     'create_device' => 'Create Device',
     'edit_device' => 'Edit Device',
     'monitor_status' => 'Monitor Status',
-    'update_selected' => 'Update Selected',
     'restart' => 'Restart',
     'restart_confirm' => 'Are you sure you want to restart this device?',
     
@@ -95,4 +94,8 @@ return [
     'none_missing' => 'Every employee on the roster has been received.',
     'none_received' => 'This device has not sent any employees yet.',
     'never' => 'Never',
+
+    // Device list
+    'group_by_office' => 'Group by office',
+    'no_office' => 'No office',
 ];

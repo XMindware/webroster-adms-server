@@ -5,7 +5,6 @@ return [
     'create_device' => 'Crear Dispositivo',
     'edit_device' => 'Editar Dispositivo',
     'monitor_status' => 'Estado del Monitor',
-    'update_selected' => 'Actualizar Seleccionados',
     'restart' => 'Reiniciar',
     'restart_confirm' => '¿Está seguro de que desea reiniciar este dispositivo?',
     
@@ -97,4 +96,8 @@ return [
     'none_missing' => 'Se recibieron todos los empleados de la plantilla.',
     'none_received' => 'Este biométrico aún no ha enviado empleados.',
     'never' => 'Nunca',
+
+    // Device list
+    'group_by_office' => 'Agrupar por oficina',
+    'no_office' => 'Sin oficina',
 ];
