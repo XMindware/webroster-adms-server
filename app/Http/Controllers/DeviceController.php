@@ -584,9 +584,12 @@ public function monitor()
             return view('attendance.fix', ['success' => false, 'message' => $message]);
         }
 
+        $localTimestamp = $attendanceRecord->timestamp?->format('Y-m-d H:i:s');
         $data = [
             'uniqueid' => $attendanceRecord->response_uniqueid,
-            'timestamp' => $attendanceRecord->updated_at->format('Y-m-d H:i:s'),
+            // The terminal's wall clock as stored, like SyncronizeAttendance sends.
+            'timestamp' => $localTimestamp,
+            'local_timestamp' => $localTimestamp,
             'serial_number' => $attendanceRecord->serial_number,
             'idreloj' => $attendanceRecord->device->idreloj,
             'status1' => $attendanceRecord->status1,

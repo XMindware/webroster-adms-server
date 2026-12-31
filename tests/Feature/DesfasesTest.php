@@ -8,6 +8,7 @@ use App\Models\Oficina;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -77,5 +78,23 @@ class DesfasesTest extends TestCase
         $this->checkIn('America/Cancun', 60);
 
         $this->assertTrue($device->hayDesfasesHoy());
+    }
+
+    public function test_fix_sends_the_terminals_local_time(): void
+    {
+        config(['services.apis' => [1 => ['base_url' => 'https://station.test', 'token' => 't']]]);
+        Http::fake(['*' => Http::response(['status' => 'ok'])]);
+        $this->travelTo(Carbon::parse('2026-12-30 12:00', 'America/Mexico_City'));
+        $this->device('-5');
+        $this->checkIn('-5');
+        $this->travel(2)->hours();
+        Attendance::first()->touch();
+
+        $this->actingAs(User::factory()->create())
+            ->getJson(route('devices.attendance.fix', Attendance::first()->id))
+            ->assertOk()->assertJson(['success' => true]);
+
+        Http::assertSent(fn ($request) => $request['timestamp'] === '2026-12-30 13:00:00'
+            && $request['local_timestamp'] === '2026-12-30 13:00:00');
     }
 }
