@@ -130,6 +130,42 @@ class SyncStationEmployeesCommandTest extends TestCase
         ]);
     }
 
+    public function test_zero_padded_station_ids_use_one_pin_for_every_command(): void
+    {
+        $office = Oficina::create([
+            'idempresa' => 13,
+            'idoficina' => 23,
+            'ubicacion' => 'Station 23',
+            'public_url' => 'https://station23.test',
+            'token' => 'token',
+            'iatacode' => 'CUN',
+        ]);
+
+        $device = Device::create([
+            'serial_number' => 'SN-013',
+            'idempresa' => 13,
+            'idoficina' => 23,
+        ]);
+
+        $this->mock(GetStationAgentsService::class)
+            ->shouldReceive('getStationAgents')
+            ->once()
+            ->andReturn([
+                ['idagente' => '0001', 'shortname' => 'one', 'nombre' => 'Agent', 'apellidos' => 'One'],
+            ]);
+
+        // First upload comes from the in-memory model, the rest from the database.
+        $this->artisan('employees:sync-stations')->assertExitCode(0);
+        $device->populate();
+        $device->depopulate(Agente::all());
+
+        $pins = $device->commands()->orderBy('id')->pluck('data')
+            ->map(fn (string $data) => preg_match('/USERINFO PIN=(\S+)/', $data, $m) ? $m[1] : null)
+            ->all();
+
+        $this->assertSame(['1', '1', '1'], $pins);
+    }
+
     public function test_it_reports_failure_from_station(): void
     {
         $office = Oficina::create([

@@ -5,7 +5,6 @@ return [
     'create_device' => 'Create Device',
     'edit_device' => 'Edit Device',
     'monitor_status' => 'Monitor Status',
-    'update_selected' => 'Update Selected',
     'restart' => 'Restart',
     'restart_confirm' => 'Are you sure you want to restart this device?',
     
@@ -69,6 +68,44 @@ return [
     'pull_explainer' => 'Templates do not arrive immediately. The command waits in the queue until the terminal next polls the server, and the templates are uploaded after that - usually within a minute for an online device.',
     'pull_queued' => ':count command(s) queued for :device. Templates will appear here as the terminal answers.',
     'pull_nothing_queued' => 'Nothing queued - an identical pull is already pending for that device.',
+    'upload_queued' => ':users user(s) (:admins admin) and :fingerprints fingerprint(s) queued for :device.',
+    'upload_nothing_queued' => 'No users were queued for this device.',
     'push_queued' => ':count fingerprint(s) queued for :device.',
     'push_nothing_queued' => 'Nothing to send - the device already holds every stored template (:skipped up to date).',
+
+    // Employees received
+    'received_title' => 'Employees received from devices',
+    'received_help' => 'These are the employees each device has sent to this server. A device sends its list some time after it is asked, not immediately.',
+    'all_devices' => 'All devices',
+    'received' => 'Received',
+    'duplicates' => 'Duplicates',
+    'last_received' => 'Last received',
+    'view_list' => 'View list',
+    'request_employees' => 'Ask the device for its employees',
+    'status' => 'Status',
+    'privilege_admin' => 'Admin',
+    'fingers' => 'Fingerprints',
+    'face' => 'Face',
+    'on_file' => 'On file',
+    'status_ok' => 'On the roster',
+    'status_padded' => 'Duplicate of :pin',
+    'status_unknown' => 'Not on the roster',
+    'missing_title' => 'On the roster, not received from this device',
+    'none_missing' => 'Every employee on the roster has been received.',
+    'none_received' => 'This device has not sent any employees yet.',
+    'never' => 'Never',
+
+    // Device list
+    'group_by_office' => 'Group by office',
+    'no_office' => 'No office',
+
+    // Monitor
+    'monitor_delayed' => 'Delayed',
+    'monitor_never' => 'Never connected',
+    'monitor_last_seen' => 'Last seen',
+    'monitor_with_desfases' => 'with time differences today',
+    'monitor_office_time' => 'Office time',
+    'monitor_no_timezone' => 'No timezone',
+    'monitor_updated' => 'Updated',
+    'monitor_stale' => 'Server not responding',
 ];

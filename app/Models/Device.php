@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
+use App\Models\Agente;
 use App\Models\Command;
 use App\Models\Oficina;
 use App\Models\Attendance;
@@ -51,51 +52,7 @@ class Device extends Model
 
     public function hayDesfasesHoy()
     {
-        $hayDesfases = false;
-
-        // Check if device has an office with timezone
-        if (!$this->oficina || !$this->oficina->timezone) {
-            // If no timezone info, use default behavior
-            $checadasHoy = Attendance::where('sn', $this->serial_number)
-                ->whereDate('created_at', now()->toDateString())
-                ->get();
-
-            foreach ($checadasHoy as $attendance) {
-                if ($attendance->created_at->diffInMinutes($attendance->timestamp) > 20) {
-                    $hayDesfases = true;
-                    break;
-                }
-            }
-            return $hayDesfases;
-        }
-
-        // Get today's range in office timezone and convert to UTC for querying
-        $officeTimezone = $this->oficina->timezone;
-        $startOfDayUtc = now($officeTimezone)->startOfDay()->setTimezone('UTC');
-        $endOfDayUtc = now($officeTimezone)->endOfDay()->setTimezone('UTC');
-
-        // Get today's attendances for this device based on office local date
-        $checadasHoy = Attendance::where('sn', $this->serial_number)
-            ->whereBetween('created_at', [$startOfDayUtc, $endOfDayUtc])
-            ->get();
-
-        // go through the attendances and check if there are differences between created_at and timestamp for more than 20min
-        foreach ($checadasHoy as $attendance) {
-            // Convert attendance timestamp to office timezone for proper comparison
-            $attendanceTimeInOfficeTz = $attendance->timestamp->setTimezone($officeTimezone);
-            
-            // Calculate difference in minutes between when the record was created and the actual attendance time
-            // Both times are now in the same timezone (office timezone)
-            $diffInMinutes = $attendance->created_at->setTimezone($officeTimezone)
-                ->diffInMinutes($attendanceTimeInOfficeTz);
-            
-            if ($diffInMinutes > 20) {
-                $hayDesfases = true;
-                break;
-            }
-        }
-        
-        return $hayDesfases;
+        return $this->getTimezoneDiscrepancyCount() > 0;
     }
 
     public function commands()
@@ -110,7 +67,8 @@ class Device extends Model
 
     public function pendingCommands()
     {
-        return $this->commands()->pending()->get();
+        // Oldest first: a user must reach the terminal before their fingerprints.
+        return $this->commands()->pending()->orderBy('id')->get();
     }
 
     public function populate($employees = null)
@@ -121,6 +79,67 @@ class Device extends Model
         } catch (\Exception $e) {
             // log the error
             \Log::error($e->getMessage());
+            return 0;
+        }
+    }
+
+    /**
+     * Full upload of the office roster to this terminal: every user, with
+     * admin rights for those flagged is_device_admin, then their stored
+     * fingerprints. Everything is re-sent, so it also refills a wiped or
+     * replaced terminal.
+     *
+     * @return array{users: int, admins: int, fingerprints: int}
+     */
+    public function uploadUsers(): array
+    {
+        $employees = Agente::where('idempresa', $this->idempresa)
+            ->where('idoficina', $this->idoficina)
+            ->get();
+
+        $users = $this->populate($employees);
+
+        if ($users === 0) {
+            return ['users' => 0, 'admins' => 0, 'fingerprints' => 0];
+        }
+
+        // As strings: MySQL would match pin '0001' against the integer 1.
+        $pins = $employees->map(fn (Agente $a) => (string) $a->idagente)->all();
+
+        return [
+            'users' => $users,
+            'admins' => $employees->filter(fn (Agente $a) => $a->is_device_admin)->count(),
+            'fingerprints' => $this->pushFingerprints($pins, true)['commands'],
+        ];
+    }
+
+    /**
+     * Grant (or revoke) device administrator rights for the given employees.
+     *
+     * Re-sends each user's USERINFO record on this device only, with Pri set
+     * to the admin level (config adms.admin_privilege, 14 = super
+     * administrator) or back to 0. This does not change the stored
+     * is_device_admin flag, so a later populate() reverts it to whatever the
+     * flag says; use MakeAgentAdminService to change it for good.
+     *
+     * @param \App\Models\Agente|iterable<\App\Models\Agente> $employees
+     * @return int commands queued
+     */
+    public function makeAdmin($employees, bool $admin = true)
+    {
+        if ($employees instanceof Agente) {
+            $employees = [$employees];
+        }
+
+        $privilege = $admin
+            ? PopulateEmployeesService::adminPrivilege()
+            : PopulateEmployeesService::PRIVILEGE_USER;
+
+        try {
+            $service = new PopulateEmployeesService($this);
+            return $service->run(collect($employees), $privilege);
+        } catch (\Exception $e) {
+            \Log::error('makeAdmin failed: ' . $e->getMessage(), ['device_id' => $this->id]);
             return 0;
         }
     }
@@ -178,12 +197,13 @@ class Device extends Model
      * PushFingerprintsService.
      *
      * @param array<int, string|int>|null $pins
+     * @param bool $resend send even what the terminal is recorded as holding
      * @return array{candidates: int, commands: int, skipped: int}
      */
-    public function pushFingerprints(?array $pins = null)
+    public function pushFingerprints(?array $pins = null, bool $resend = false)
     {
         try {
-            return app(PushFingerprintsService::class)->toDevice($this, $pins);
+            return app(PushFingerprintsService::class)->toDevice($this, $pins, $resend);
         } catch (\Exception $e) {
             \Log::error('pushFingerprints failed: ' . $e->getMessage(), ['device_id' => $this->id]);
 
@@ -219,36 +239,23 @@ class Device extends Model
     }
     
     /**
-     * Get timezone discrepancy count for today
+     * Check-ins received today (office date) whose terminal time is more than
+     * 20 minutes away from when they reached this server.
      * @return int
      */
     public function getTimezoneDiscrepancyCount()
     {
-        if (!$this->oficina || !$this->oficina->timezone) {
-            return 0;
-        }
+        $appTimezone = config('app.timezone');
+        $officeTimezone = $this->oficina?->timezone ?: $appTimezone;
 
-        // Get today's range in office timezone and convert to UTC for querying
-        $officeTimezone = $this->oficina->timezone;
-        $startOfDayUtc = now($officeTimezone)->startOfDay()->setTimezone('UTC');
-        $endOfDayUtc = now($officeTimezone)->endOfDay()->setTimezone('UTC');
-
-        $checadasHoy = Attendance::where('sn', $this->serial_number)
-            ->whereBetween('created_at', [$startOfDayUtc, $endOfDayUtc])
-            ->get();
-        
-        $discrepancyCount = 0;
-        
-        foreach ($checadasHoy as $attendance) {
-            $attendanceTimeInOfficeTz = $attendance->timestamp->setTimezone($officeTimezone);
-            $diffInMinutes = $attendance->created_at->setTimezone($officeTimezone)
-                ->diffInMinutes($attendanceTimeInOfficeTz);
-            
-            if ($diffInMinutes > 20) {
-                $discrepancyCount++;
-            }
-        }
-        
-        return $discrepancyCount;
+        // created_at is stored in the app timezone, so the range must be too.
+        return Attendance::where('sn', $this->serial_number)
+            ->whereBetween('created_at', [
+                now($officeTimezone)->startOfDay()->setTimezone($appTimezone),
+                now($officeTimezone)->endOfDay()->setTimezone($appTimezone),
+            ])
+            ->get()
+            ->filter(fn (Attendance $a) => $a->desfaseMinutes($officeTimezone) > 20)
+            ->count();
     }
 }

@@ -5,7 +5,6 @@ return [
     'create_device' => 'Crear Dispositivo',
     'edit_device' => 'Editar Dispositivo',
     'monitor_status' => 'Estado del Monitor',
-    'update_selected' => 'Actualizar Seleccionados',
     'restart' => 'Reiniciar',
     'restart_confirm' => '¿Está seguro de que desea reiniciar este dispositivo?',
     
@@ -71,6 +70,44 @@ return [
     'pull_explainer' => 'Las huellas no llegan de inmediato. El comando espera en la cola hasta que el biométrico consulte al servidor, y las plantillas se suben después: normalmente en menos de un minuto si el equipo está en línea.',
     'pull_queued' => ':count comando(s) encolado(s) para :device. Las huellas aparecerán aquí conforme el biométrico responda.',
     'pull_nothing_queued' => 'No se encoló nada: ya hay una descarga idéntica pendiente para ese biométrico.',
+    'upload_queued' => ':users usuario(s) (:admins admin) y :fingerprints huella(s) encolados para :device.',
+    'upload_nothing_queued' => 'No se encoló ningún usuario para este biométrico.',
     'push_queued' => ':count huella(s) encolada(s) para :device.',
     'push_nothing_queued' => 'Nada que enviar: el biométrico ya tiene todas las plantillas guardadas (:skipped al día).',
+
+    // Employees received
+    'received_title' => 'Empleados recibidos de los biométricos',
+    'received_help' => 'Estos son los empleados que cada biométrico ha enviado a este servidor. El biométrico envía su lista un tiempo después de pedírsela, no de inmediato.',
+    'all_devices' => 'Todos los biométricos',
+    'received' => 'Recibidos',
+    'duplicates' => 'Duplicados',
+    'last_received' => 'Última recepción',
+    'view_list' => 'Ver lista',
+    'request_employees' => 'Pedir empleados al biométrico',
+    'status' => 'Estado',
+    'privilege_admin' => 'Admin',
+    'fingers' => 'Huellas',
+    'face' => 'Rostro',
+    'on_file' => 'Guardado',
+    'status_ok' => 'En la plantilla',
+    'status_padded' => 'Duplicado de :pin',
+    'status_unknown' => 'No está en la plantilla',
+    'missing_title' => 'En la plantilla, no recibidos de este biométrico',
+    'none_missing' => 'Se recibieron todos los empleados de la plantilla.',
+    'none_received' => 'Este biométrico aún no ha enviado empleados.',
+    'never' => 'Nunca',
+
+    // Device list
+    'group_by_office' => 'Agrupar por oficina',
+    'no_office' => 'Sin oficina',
+
+    // Monitor
+    'monitor_delayed' => 'Con retraso',
+    'monitor_never' => 'Nunca conectado',
+    'monitor_last_seen' => 'Última señal',
+    'monitor_with_desfases' => 'con desfases hoy',
+    'monitor_office_time' => 'Hora de la oficina',
+    'monitor_no_timezone' => 'Sin zona horaria',
+    'monitor_updated' => 'Actualizado',
+    'monitor_stale' => 'Sin respuesta del servidor',
 ];

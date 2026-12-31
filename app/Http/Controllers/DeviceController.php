@@ -11,6 +11,9 @@ use App\Services\UpdateChecadaService;
 use Illuminate\Http\Request;
 use App\Models\Agente;
 use App\Models\Device;
+use App\Models\DeviceEmployee;
+use App\Models\FacePhoto;
+use App\Models\FaceTemplate;
 use App\Models\Oficina;
 use App\Models\Attendance;
 use App\Models\Command;
@@ -30,8 +33,22 @@ class DeviceController extends Controller
     public function index(Request $request)
     {
         $data['title'] = "Biometric Devices";
-        $data['log'] = Device::all();
+        $data['groups'] = $this->devicesByOffice();
         return view('devices.index',$data);
+    }
+
+    /**
+     * Every device keyed by its oficinas.id (0 = no office, last), in the order
+     * that gives each one its row number on the devices and monitor pages.
+     * idoficina repeats across empresas, so the group is the oficinas row itself.
+     */
+    private function devicesByOffice()
+    {
+        return Device::all()
+            ->sortBy(fn (Device $d) => $d->name ?: $d->serial_number, SORT_NATURAL | SORT_FLAG_CASE)
+            ->groupBy(fn (Device $d) => $d->oficina->id ?? 0)
+            ->sortBy(fn ($devices) => $devices->first()->oficina->ubicacion ?? '', SORT_NATURAL | SORT_FLAG_CASE)
+            ->sortBy(fn ($devices) => $devices->first()->oficina ? 0 : 1);
     }
 
     public function DeviceLog(Request $request)
@@ -81,6 +98,57 @@ class DeviceController extends Controller
         }
 
         return null;
+    }
+
+    /**
+     * Employees each terminal has uploaded, next to the office roster. Without
+     * a device it is a summary of every terminal; with one, its full list.
+     */
+    public function receivedEmployees(Request $request)
+    {
+        // Not eager loaded: Device::oficina() depends on each row's idempresa.
+        $devices = Device::orderBy('name')->get();
+        $device = $request->filled('device_id')
+            ? $devices->firstWhere('id', (int) $request->query('device_id'))
+            : null;
+
+        if ($device === null) {
+            $received = DeviceEmployee::get(['sn', 'pin', 'last_received_at'])->groupBy('sn');
+
+            return view('devices.received_employees', compact('devices', 'device', 'received'));
+        }
+
+        $sn = $device->serial_number;
+        $roster = Agente::where('idempresa', $device->idempresa)
+            ->where('idoficina', $device->idoficina)
+            ->orderBy('idagente')
+            ->get();
+        $rosterIds = $roster->pluck('idagente')->flip();
+
+        // Counted by exact PIN text; the "p" stops PHP merging or casting keys.
+        $key = fn ($row) => 'p' . $row->pin;
+        $fingers = FingerprintTemplate::where('sn', $sn)->valid()->get(['pin', 'fid'])->countBy($key);
+        $faces = FaceTemplate::where('sn', $sn)->valid()->get(['pin'])
+            ->concat(FacePhoto::where('sn', $sn)->get(['pin']))->countBy($key);
+
+        $employees = DeviceEmployee::where('sn', $sn)->get()
+            ->sortBy([fn ($a, $b) => (int) $a->pin <=> (int) $b->pin, fn ($a, $b) => strcmp($a->pin, $b->pin)])
+            ->each(function (DeviceEmployee $e) use ($rosterIds, $fingers, $faces) {
+                $e->status = match (true) {
+                    $e->isPadded() => 'padded',
+                    $rosterIds->has($e->pin) => 'ok',
+                    default => 'unknown',
+                };
+                $e->fingers = $fingers->get('p' . $e->pin, 0);
+                $e->hasFace = $faces->has('p' . $e->pin);
+            })
+            ->values();
+
+        $receivedIds = $employees->map(fn (DeviceEmployee $e) => $e->plainPin())->flip();
+        $missing = $roster->reject(fn (Agente $a) => $receivedIds->has((string) $a->idagente))->values();
+        $counts = $employees->countBy('status');
+
+        return view('devices.received_employees', compact('devices', 'device', 'employees', 'missing', 'counts'));
     }
 
     /**
@@ -318,7 +386,8 @@ class DeviceController extends Controller
 		$selectedDate = $request->query('selectedDate'); // YYYY-MM-DD
         $page = $request->query('page', 1);
     
-        $query = Attendance::query()->with(['device.oficina']);
+        // Not device.oficina: Device::oficina() comes back empty when eager loaded.
+        $query = Attendance::query()->with('device');
 
         $officeTimezone = $oficina?->timezone;
     
@@ -332,34 +401,16 @@ class DeviceController extends Controller
             });
         }
 		if ($selectedDate) {
-            if ($officeTimezone) {
-                $startOfDayUtc = \Carbon\Carbon::parse($selectedDate, $officeTimezone)->startOfDay()->setTimezone('UTC');
-                $endOfDayUtc = \Carbon\Carbon::parse($selectedDate, $officeTimezone)->endOfDay()->setTimezone('UTC');
-                $query->whereBetween('timestamp', [$startOfDayUtc, $endOfDayUtc]);
-            } else {
-                $query->whereDate('timestamp', $selectedDate);
-            }
+            // timestamp is the terminal's own wall clock, so no conversion.
+            $query->whereDate('timestamp', $selectedDate);
 		}
     
         $query->orderBy('updated_at', 'DESC'); // <--- Siempre se ordena por updated_at DESC
     
         if ($request->input('desfasados') === 'on') {
-            $filtered = $query->get()->filter(function ($attendance) use ($officeTimezone) {
-                $tz = $officeTimezone;
-                if (!$tz && $attendance->device && $attendance->device->oficina && $attendance->device->oficina->timezone) {
-                    $tz = $attendance->device->oficina->timezone;
-                }
-
-                $updatedAt = $attendance->updated_at;
-                $timestamp = $attendance->timestamp;
-
-                if ($tz) {
-                    $updatedAt = $updatedAt->setTimezone($tz);
-                    $timestamp = $timestamp->setTimezone($tz);
-                }
-
-                return $updatedAt->diffInMinutes($timestamp) > 20;
-            });
+            $filtered = $query->get()->filter(
+                fn (Attendance $a) => $a->desfaseMinutes($officeTimezone, $a->updated_at) > 20
+            );
         
             $filtered = $filtered->sortByDesc('updated_at')->values();
         
@@ -478,53 +529,45 @@ class DeviceController extends Controller
     ]);
 }
 
-public function monitor()
-{
-    try {
-		$devices = Device::all();
-        
-        // Get the last attendance for each device
+    /**
+     * One-screen status board: is each terminal talking to the server, when was
+     * its last check-in, and does its clock look wrong today.
+     */
+    public function monitor()
+    {
+        $groups = $this->devicesByOffice();
+        $devices = $groups->flatten(1);
+
         foreach ($devices as $device) {
+            $minutes = $device->online?->diffInMinutes(now());
+            $device->monitor_status = match (true) {
+                $minutes === null => 'unknown',
+                $minutes < 5 => 'online',
+                $minutes <= 15 => 'warning',
+                default => 'offline',
+            };
+
             try {
-                $lastAttendance = $device->getLastAttendance();
-                if ($lastAttendance && $lastAttendance->timestamp) {
-                    $officeTimezone = $device->oficina ? $device->oficina->timezone : null;
-                    $attendanceTime = $officeTimezone
-                        ? $lastAttendance->timestamp->setTimezone($officeTimezone)
-                        : $lastAttendance->timestamp;
-                    $device->last_attendance_time = $attendanceTime;
-                    $device->last_attendance_human = $attendanceTime->format('H:i');
-                } else {
-                    $device->last_attendance_time = null;
-                    $device->last_attendance_human = 'N/A';
-                }
-                
-                // Get current office time and timezone info
-                $device->current_office_time = $device->getCurrentOfficeTime();
-                $device->office_timezone = $device->oficina ? $device->oficina->timezone : null;
-                $device->office_time_display = $device->current_office_time ? $device->current_office_time->format('H:i') : 'N/A';
-                
-                // Get timezone discrepancy count
+                $checkedAt = $device->getLastAttendance()?->checkedAt($device->oficina?->timezone);
+                $device->last_attendance_human = match (true) {
+                    $checkedAt === null => null,
+                    $checkedAt->isSameDay(now($checkedAt->getTimezone())) => $checkedAt->format('H:i'),
+                    default => $checkedAt->diffForHumans(['short' => true]),
+                };
                 $device->discrepancy_count = $device->getTimezoneDiscrepancyCount();
-                
             } catch (\Exception $e) {
-                \Log::error("Error processing device {$device->id}: " . $e->getMessage());
-                $device->last_attendance_time = null;
+                // One bad row or office timezone must not take the board down.
+                Log::error("Error processing device {$device->id}: " . $e->getMessage());
                 $device->last_attendance_human = 'Error';
-                $device->current_office_time = null;
-                $device->office_timezone = null;
-                $device->office_time_display = 'Error';
                 $device->discrepancy_count = 0;
             }
         }
 
-        return view('devices.monitor', compact('devices'));
-    } catch (\Exception $e) {
-        \Log::error("Error in monitor method: " . $e->getMessage());
-        return redirect()->route('devices.index')->with('error', 'Error loading monitor: ' . $e->getMessage());
-    }
-}
+        $statuses = $devices->countBy('monitor_status');
+        $withDesfases = $devices->where('discrepancy_count', '>', 0)->count();
 
+        return view('devices.monitor', compact('groups', 'statuses', 'withDesfases'));
+    }
 
     public function editAttendance(int $id, Request $request) {
         $attendanceRecord = Attendance::find($id);
@@ -542,9 +585,12 @@ public function monitor()
             return view('attendance.fix', ['success' => false, 'message' => $message]);
         }
 
+        $localTimestamp = $attendanceRecord->timestamp?->format('Y-m-d H:i:s');
         $data = [
             'uniqueid' => $attendanceRecord->response_uniqueid,
-            'timestamp' => $attendanceRecord->updated_at->format('Y-m-d H:i:s'),
+            // The terminal's wall clock as stored, like SyncronizeAttendance sends.
+            'timestamp' => $localTimestamp,
+            'local_timestamp' => $localTimestamp,
             'serial_number' => $attendanceRecord->serial_number,
             'idreloj' => $attendanceRecord->device->idreloj,
             'status1' => $attendanceRecord->status1,
@@ -706,9 +752,20 @@ public function monitor()
     {
         Log::info('Populate', ['id' => $id]);
         $device = Device::find($id);
+
+        if (!$device) {
+            return redirect()->route('devices.index')->with('error', __('devices.device_not_found'));
+        }
+
         try {
-            $device->populate();
-            return redirect()->route('devices.index')->with('success', 'Biométrico actualizado correctamente');
+            $result = $device->uploadUsers();
+
+            return redirect()->route('devices.index')->with(
+                $result['users'] > 0 ? 'success' : 'error',
+                $result['users'] > 0
+                    ? __('devices.upload_queued', $result + ['device' => $device->name ?: $device->serial_number])
+                    : __('devices.upload_nothing_queued')
+            );
         } catch (\Exception $e) {
             return redirect()->route('devices.index')->with('error', 'Error al actualizar biométrico');
         }

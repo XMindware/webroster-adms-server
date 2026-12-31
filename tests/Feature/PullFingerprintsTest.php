@@ -456,6 +456,20 @@ class PullFingerprintsTest extends TestCase
         $this->assertDatabaseCount('fingerprint_templates', 0);
     }
 
+    public function test_attendance_keeps_employee_ids_longer_than_an_int(): void
+    {
+        $this->office();
+        $this->device();
+
+        $this->postCdata(
+            '/iclock/cdata?SN=SN-1&table=ATTLOG&Stamp=999',
+            "9984116568\t2026-08-25 08:00:00\t1\t1\t0\t0\t0\r\n1235\t2026-08-25 08:05:00\t1\t1\t0\t0\t0"
+        )->assertSee('OK: 2');
+
+        $this->assertDatabaseHas('attendances', ['employee_id' => 9984116568]);
+        $this->assertDatabaseHas('attendances', ['employee_id' => 1235]);
+    }
+
     public function test_a_command_acknowledgement_is_recorded(): void
     {
         $this->office();
