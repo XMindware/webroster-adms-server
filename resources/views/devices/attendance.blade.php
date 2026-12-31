@@ -57,8 +57,8 @@
                         <td>{!! $attendance->getEmployee()?->fullname ?? '<em>Unknown</em>' !!}</td>
                         <td>{{ $attendance->timestamp }}</td>
                         <td>{{ $attendance->updated_at }}</td>
-                        <td class="{{ $attendance->updated_at->diffInMinutes($attendance->timestamp) > 3 ? 'text-danger' : '' }}">
-                            {{ $attendance->updated_at->diffForHumans($attendance->timestamp) }}
+                        <td class="{{ $attendance->desfaseMinutes(null, $attendance->updated_at) > 3 ? 'text-danger' : '' }}">
+                            {{ $attendance->updated_at->diffForHumans($attendance->checkedAt()) }}
                         </td>
                         <td>{{ $attendance->response_uniqueid }}</td>
                         <td>

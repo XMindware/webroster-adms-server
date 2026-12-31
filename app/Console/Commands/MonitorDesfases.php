@@ -23,13 +23,13 @@ class MonitorDesfases extends Command
             $this->warn("Se encontraron {$desfasesEncontrados->count()} checadas con desfase:");
             
             foreach ($desfasesEncontrados as $attendance) {
-                $diffMinutes = $attendance->created_at->diffInMinutes($attendance->timestamp);
+                $diffMinutes = $attendance->desfaseMinutes();
                 $device = $attendance->device;
                 $oficina = $device ? $device->oficina : null;
                 
                 $this->line("ID: {$attendance->id} | Empleado: {$attendance->employee_id} | Dispositivo: {$attendance->sn}");
                 $this->line("Timestamp: {$attendance->timestamp} | Created: {$attendance->created_at}");
-                $this->line("Diferencia: {$diffMinutes} minutos | Oficina: " . ($oficina ? $oficina->nombre : 'N/A'));
+                $this->line("Diferencia: {$diffMinutes} minutos | Oficina: " . ($oficina ? $oficina->ubicacion : 'N/A'));
                 $this->line("---");
                 
                 // Información del desfase encontrado (sin logging para evitar problemas de permisos)
@@ -37,7 +37,7 @@ class MonitorDesfases extends Command
                 $this->warn("  - ID Checada: {$attendance->id}");
                 $this->warn("  - Empleado: {$attendance->employee_id}");
                 $this->warn("  - Dispositivo: {$attendance->sn}");
-                $this->warn("  - Oficina: " . ($oficina ? $oficina->nombre : 'N/A'));
+                $this->warn("  - Oficina: " . ($oficina ? $oficina->ubicacion : 'N/A'));
                 $this->warn("  - Diferencia: {$diffMinutes} minutos");
             }
             
@@ -54,27 +54,10 @@ class MonitorDesfases extends Command
         // Buscar checadas de las últimas 24 horas para detectar desfases
         $fechaInicio = Carbon::now()->subDay();
         
-        $attendances = Attendance::with(['device.oficina'])
+        // Not device.oficina: Device::oficina() comes back empty when eager loaded.
+        return Attendance::with('device')
             ->where('created_at', '>=', $fechaInicio)
             ->get()
-            ->filter(function ($attendance) use ($threshold) {
-                // Calcular diferencia en minutos entre created_at y timestamp
-                $diffMinutes = $attendance->created_at->diffInMinutes($attendance->timestamp);
-                
-                // Si hay oficina con timezone, usar lógica más precisa
-                if ($attendance->device && $attendance->device->oficina && $attendance->device->oficina->timezone) {
-                    $officeTimezone = $attendance->device->oficina->timezone;
-                    
-                    // Convertir ambos timestamps al timezone de la oficina
-                    $attendanceTimeInOfficeTz = $attendance->timestamp->setTimezone($officeTimezone);
-                    $createdTimeInOfficeTz = $attendance->created_at->setTimezone($officeTimezone);
-                    
-                    $diffMinutes = $createdTimeInOfficeTz->diffInMinutes($attendanceTimeInOfficeTz);
-                }
-                
-                return $diffMinutes > $threshold;
-            });
-
-        return $attendances;
+            ->filter(fn (Attendance $a) => $a->desfaseMinutes() > $threshold);
     }
 }

@@ -379,7 +379,8 @@ class DeviceController extends Controller
 		$selectedDate = $request->query('selectedDate'); // YYYY-MM-DD
         $page = $request->query('page', 1);
     
-        $query = Attendance::query()->with(['device.oficina']);
+        // Not device.oficina: Device::oficina() comes back empty when eager loaded.
+        $query = Attendance::query()->with('device');
 
         $officeTimezone = $oficina?->timezone;
     
@@ -393,34 +394,16 @@ class DeviceController extends Controller
             });
         }
 		if ($selectedDate) {
-            if ($officeTimezone) {
-                $startOfDayUtc = \Carbon\Carbon::parse($selectedDate, $officeTimezone)->startOfDay()->setTimezone('UTC');
-                $endOfDayUtc = \Carbon\Carbon::parse($selectedDate, $officeTimezone)->endOfDay()->setTimezone('UTC');
-                $query->whereBetween('timestamp', [$startOfDayUtc, $endOfDayUtc]);
-            } else {
-                $query->whereDate('timestamp', $selectedDate);
-            }
+            // timestamp is the terminal's own wall clock, so no conversion.
+            $query->whereDate('timestamp', $selectedDate);
 		}
     
         $query->orderBy('updated_at', 'DESC'); // <--- Siempre se ordena por updated_at DESC
     
         if ($request->input('desfasados') === 'on') {
-            $filtered = $query->get()->filter(function ($attendance) use ($officeTimezone) {
-                $tz = $officeTimezone;
-                if (!$tz && $attendance->device && $attendance->device->oficina && $attendance->device->oficina->timezone) {
-                    $tz = $attendance->device->oficina->timezone;
-                }
-
-                $updatedAt = $attendance->updated_at;
-                $timestamp = $attendance->timestamp;
-
-                if ($tz) {
-                    $updatedAt = $updatedAt->setTimezone($tz);
-                    $timestamp = $timestamp->setTimezone($tz);
-                }
-
-                return $updatedAt->diffInMinutes($timestamp) > 20;
-            });
+            $filtered = $query->get()->filter(
+                fn (Attendance $a) => $a->desfaseMinutes($officeTimezone, $a->updated_at) > 20
+            );
         
             $filtered = $filtered->sortByDesc('updated_at')->values();
         
@@ -550,9 +533,7 @@ public function monitor()
                 $lastAttendance = $device->getLastAttendance();
                 if ($lastAttendance && $lastAttendance->timestamp) {
                     $officeTimezone = $device->oficina ? $device->oficina->timezone : null;
-                    $attendanceTime = $officeTimezone
-                        ? $lastAttendance->timestamp->setTimezone($officeTimezone)
-                        : $lastAttendance->timestamp;
+                    $attendanceTime = $lastAttendance->checkedAt($officeTimezone);
                     $device->last_attendance_time = $attendanceTime;
                     $device->last_attendance_human = $attendanceTime->format('H:i');
                 } else {
@@ -603,9 +584,12 @@ public function monitor()
             return view('attendance.fix', ['success' => false, 'message' => $message]);
         }
 
+        $localTimestamp = $attendanceRecord->timestamp?->format('Y-m-d H:i:s');
         $data = [
             'uniqueid' => $attendanceRecord->response_uniqueid,
-            'timestamp' => $attendanceRecord->updated_at->format('Y-m-d H:i:s'),
+            // The terminal's wall clock as stored, like SyncronizeAttendance sends.
+            'timestamp' => $localTimestamp,
+            'local_timestamp' => $localTimestamp,
             'serial_number' => $attendanceRecord->serial_number,
             'idreloj' => $attendanceRecord->device->idreloj,
             'status1' => $attendanceRecord->status1,
