@@ -240,6 +240,11 @@ Stability fixes (R = reliability):
 - [ ] **D1** `docs/webroster-integration.md` and `docs/api/openapi.yaml`: `GET /api/empresa/agentes`, `GET /api/empresa/agentes/{idagente}` and `POST /api/empresa/agentes/{idagente}/admin`, with the key scopes from N2.
 - [ ] **D2** `docs/adms-protocol.md`: `ADMS_ADMIN_PRIVILEGE` and firmware differences, the admin `USERINFO` record, the `devicecmd` delete-ack hook, and the zero-padded PIN quirk (terminals compare PINs as text).
 - [ ] **D3** `docs/operations.md`: `employees:dedupe-pins` runbook (report first, one serial, check the terminal, then widen; until it runs, a removed employee's leftover zero-padded user stays on the terminal); migration deploy order (migrations before code); the large-table migration runbook for R1, R3 and R10 (row count, quiet window, lock timeout or online schema change, rollback by redeploying older code); monitoring of stuck clocks and the command queue.
+- [ ] **D4** `docs/operations.md` monitoring screens: the devices page grouped by office, the monitor board, the received-employees page (`GET /received-employees`), and `monitor:desfases --threshold=5` (offsets from `Attendance::desfaseMinutes()`, office shown by `ubicacion`).
+- [ ] **D5** `CHANGELOG.md` (once it exists): entries for #110–#118, the `device_employees` table, `attendances.employee_id` as BIGINT, and `ADMS_ADMIN_PRIVILEGE`.
+- [ ] **D6** `README.md` cleanup (pre-existing): replace the upstream clone URL, the Postman link and the author and donation blocks with this project's quickstart; fix "PHP >= 8.0" and the "Monitoring Device Status" text.
+- [ ] **D7** `README.md` empresa key section: say that keys are unscoped today (N2). In progress on `docs/readme-empresa-key-scope`.
+- [ ] **D8** `docs/security.md` (security-auditor, on #109): record that one unscoped empresa key can grant device admin rights, tied to N2.
 
 ## Roadmap
 
