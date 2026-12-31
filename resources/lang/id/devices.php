@@ -5,7 +5,6 @@ return [
     'create_device' => 'Buat Perangkat',
     'edit_device' => 'Edit Perangkat',
     'monitor_status' => 'Status Monitor',
-    'update_selected' => 'Perbarui yang Dipilih',
     'restart' => 'Restart',
     'restart_confirm' => 'Apakah Anda yakin ingin me-restart perangkat ini?',
     
@@ -97,4 +96,8 @@ return [
     'none_missing' => 'Semua karyawan di daftar kantor sudah diterima.',
     'none_received' => 'Perangkat ini belum mengirim karyawan.',
     'never' => 'Belum pernah',
+
+    // Device list
+    'group_by_office' => 'Kelompokkan per kantor',
+    'no_office' => 'Tanpa kantor',
 ];

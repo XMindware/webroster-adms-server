@@ -33,7 +33,14 @@ class DeviceController extends Controller
     public function index(Request $request)
     {
         $data['title'] = "Biometric Devices";
-        $data['log'] = Device::all();
+        // Ordered by office so a device keeps the same row number whether or not
+        // the page is grouped. idoficina repeats across empresas, so the group is
+        // the oficinas row itself; devices without an office go last.
+        $data['groups'] = Device::all()
+            ->sortBy(fn (Device $d) => $d->name ?: $d->serial_number, SORT_NATURAL | SORT_FLAG_CASE)
+            ->groupBy(fn (Device $d) => $d->oficina->id ?? 0)
+            ->sortBy(fn ($devices) => $devices->first()->oficina->ubicacion ?? '', SORT_NATURAL | SORT_FLAG_CASE)
+            ->sortBy(fn ($devices) => $devices->first()->oficina ? 0 : 1);
         return view('devices.index',$data);
     }
 
