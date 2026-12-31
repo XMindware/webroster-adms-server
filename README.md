@@ -114,7 +114,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## Device status API (for WebRoster)
 
-Read-only, authenticated per empresa with an API key. A key only ever sees devices whose `idempresa` matches it.
+Authenticated per empresa with an API key. A key only ever sees devices and agents whose `idempresa` matches it. The `GET` endpoints are read-only. `POST /api/empresa/agentes/{idagente}/admin` changes the terminals (see [Device administrator](#device-administrator)). Keys have no scopes yet: every key can call every endpoint below, so any key holder can grant device administrator rights. Hand out keys accordingly.
 
 ```bash
 php artisan migrate
@@ -140,3 +140,16 @@ curl -H "Authorization: Bearer wrk_..." "https://<adms-host>/api/empresa/agentes
 ```
 
 Each agent returns `has_fingerprint`, `has_face` (a valid face template or a comparison photo), `fingerprint` (`fingers` = distinct finger indexes, `terminals`, `last_captured_at`) and `face` (`template_terminals`, `photo_terminals`, `last_captured_at`). Biometrics are matched by PIN (= `idagente`) across all of the empresa's terminals. The list has a `summary` (total / with_fingerprint / with_face / without_biometrics) that respects `idoficina` but ignores the `has_*` filters, and is paginated (`per_page` up to 1000, default 200; `meta` and `links` give paging). The single-agent call adds `terminals`: per serial number, which finger indexes and how many face templates/photos it holds. An agent of another empresa → 404.
+
+### Device administrator
+
+Same key, same empresa scoping. Makes an agent a device administrator on the terminals of their office, or a normal user again. This changes the terminals.
+
+```bash
+curl -X POST -H "Authorization: Bearer wrk_..." -H "Content-Type: application/json" -H "Accept: application/json" \
+  -d '{"admin": true, "idoficina": 60}' "https://<adms-host>/api/empresa/agentes/<idagente>/admin"
+```
+
+Body: `admin` (boolean, default `true`; `false` makes the agent a normal user again) and optional `idoficina`. Without `idoficina` it applies to every office the agent belongs to. The server stores the flag on the agent (later employee pushes keep it) and queues a USERINFO update on every terminal of each office. The privilege sent is `ADMS_ADMIN_PRIVILEGE` (default 14, super administrator on ZKTeco PUSH firmware; some older models expect 3 or 6). The terminals apply it the next time they poll.
+
+Returns 202 with `idagente`, `admin`, `devices` (terminals targeted), `commands` (commands queued) and `offices` (per `idoficina`: `devices`, `commands`). An agent of another empresa, or not in the given `idoficina` → 404. An invalid body → 422 (send `Accept: application/json`, or Laravel redirects instead).
