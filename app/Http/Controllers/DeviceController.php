@@ -33,15 +33,22 @@ class DeviceController extends Controller
     public function index(Request $request)
     {
         $data['title'] = "Biometric Devices";
-        // Ordered by office so a device keeps the same row number whether or not
-        // the page is grouped. idoficina repeats across empresas, so the group is
-        // the oficinas row itself; devices without an office go last.
-        $data['groups'] = Device::all()
+        $data['groups'] = $this->devicesByOffice();
+        return view('devices.index',$data);
+    }
+
+    /**
+     * Every device keyed by its oficinas.id (0 = no office, last), in the order
+     * that gives each one its row number on the devices and monitor pages.
+     * idoficina repeats across empresas, so the group is the oficinas row itself.
+     */
+    private function devicesByOffice()
+    {
+        return Device::all()
             ->sortBy(fn (Device $d) => $d->name ?: $d->serial_number, SORT_NATURAL | SORT_FLAG_CASE)
             ->groupBy(fn (Device $d) => $d->oficina->id ?? 0)
             ->sortBy(fn ($devices) => $devices->first()->oficina->ubicacion ?? '', SORT_NATURAL | SORT_FLAG_CASE)
             ->sortBy(fn ($devices) => $devices->first()->oficina ? 0 : 1);
-        return view('devices.index',$data);
     }
 
     public function DeviceLog(Request $request)
@@ -522,51 +529,45 @@ class DeviceController extends Controller
     ]);
 }
 
-public function monitor()
-{
-    try {
-		$devices = Device::all();
-        
-        // Get the last attendance for each device
+    /**
+     * One-screen status board: is each terminal talking to the server, when was
+     * its last check-in, and does its clock look wrong today.
+     */
+    public function monitor()
+    {
+        $groups = $this->devicesByOffice();
+        $devices = $groups->flatten(1);
+
         foreach ($devices as $device) {
+            $minutes = $device->online?->diffInMinutes(now());
+            $device->monitor_status = match (true) {
+                $minutes === null => 'unknown',
+                $minutes < 5 => 'online',
+                $minutes <= 15 => 'warning',
+                default => 'offline',
+            };
+
             try {
-                $lastAttendance = $device->getLastAttendance();
-                if ($lastAttendance && $lastAttendance->timestamp) {
-                    $officeTimezone = $device->oficina ? $device->oficina->timezone : null;
-                    $attendanceTime = $lastAttendance->checkedAt($officeTimezone);
-                    $device->last_attendance_time = $attendanceTime;
-                    $device->last_attendance_human = $attendanceTime->format('H:i');
-                } else {
-                    $device->last_attendance_time = null;
-                    $device->last_attendance_human = 'N/A';
-                }
-                
-                // Get current office time and timezone info
-                $device->current_office_time = $device->getCurrentOfficeTime();
-                $device->office_timezone = $device->oficina ? $device->oficina->timezone : null;
-                $device->office_time_display = $device->current_office_time ? $device->current_office_time->format('H:i') : 'N/A';
-                
-                // Get timezone discrepancy count
+                $checkedAt = $device->getLastAttendance()?->checkedAt($device->oficina?->timezone);
+                $device->last_attendance_human = match (true) {
+                    $checkedAt === null => null,
+                    $checkedAt->isSameDay(now($checkedAt->getTimezone())) => $checkedAt->format('H:i'),
+                    default => $checkedAt->diffForHumans(['short' => true]),
+                };
                 $device->discrepancy_count = $device->getTimezoneDiscrepancyCount();
-                
             } catch (\Exception $e) {
-                \Log::error("Error processing device {$device->id}: " . $e->getMessage());
-                $device->last_attendance_time = null;
+                // One bad row or office timezone must not take the board down.
+                Log::error("Error processing device {$device->id}: " . $e->getMessage());
                 $device->last_attendance_human = 'Error';
-                $device->current_office_time = null;
-                $device->office_timezone = null;
-                $device->office_time_display = 'Error';
                 $device->discrepancy_count = 0;
             }
         }
 
-        return view('devices.monitor', compact('devices'));
-    } catch (\Exception $e) {
-        \Log::error("Error in monitor method: " . $e->getMessage());
-        return redirect()->route('devices.index')->with('error', 'Error loading monitor: ' . $e->getMessage());
-    }
-}
+        $statuses = $devices->countBy('monitor_status');
+        $withDesfases = $devices->where('discrepancy_count', '>', 0)->count();
 
+        return view('devices.monitor', compact('groups', 'statuses', 'withDesfases'));
+    }
 
     public function editAttendance(int $id, Request $request) {
         $attendanceRecord = Attendance::find($id);

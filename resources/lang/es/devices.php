@@ -100,4 +100,14 @@ return [
     // Device list
     'group_by_office' => 'Agrupar por oficina',
     'no_office' => 'Sin oficina',
+
+    // Monitor
+    'monitor_delayed' => 'Con retraso',
+    'monitor_never' => 'Nunca conectado',
+    'monitor_last_seen' => 'Última señal',
+    'monitor_with_desfases' => 'con desfases hoy',
+    'monitor_office_time' => 'Hora de la oficina',
+    'monitor_no_timezone' => 'Sin zona horaria',
+    'monitor_updated' => 'Actualizado',
+    'monitor_stale' => 'Sin respuesta del servidor',
 ];

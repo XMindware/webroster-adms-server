@@ -98,4 +98,14 @@ return [
     // Device list
     'group_by_office' => 'Group by office',
     'no_office' => 'No office',
+
+    // Monitor
+    'monitor_delayed' => 'Delayed',
+    'monitor_never' => 'Never connected',
+    'monitor_last_seen' => 'Last seen',
+    'monitor_with_desfases' => 'with time differences today',
+    'monitor_office_time' => 'Office time',
+    'monitor_no_timezone' => 'No timezone',
+    'monitor_updated' => 'Updated',
+    'monitor_stale' => 'Server not responding',
 ];

@@ -56,7 +56,7 @@ class DesfasesTest extends TestCase
         $this->assertSame(0, $rows(['desfasados' => 'on']));
         $this->assertSame(1, $rows(['oficina_id' => Oficina::first()->id, 'selectedDate' => '2026-12-30']));
 
-        $monitor = $this->get(route('devices.monitor'))->assertOk()->viewData('devices')->first();
+        $monitor = $this->get(route('devices.monitor'))->assertOk()->viewData('groups')->first()->first();
         $this->assertSame(now($timezone)->format('H:i'), $monitor->last_attendance_human);
     }
 

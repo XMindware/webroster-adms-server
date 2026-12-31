@@ -100,4 +100,14 @@ return [
     // Device list
     'group_by_office' => 'Kelompokkan per kantor',
     'no_office' => 'Tanpa kantor',
+
+    // Monitor
+    'monitor_delayed' => 'Terlambat',
+    'monitor_never' => 'Belum pernah terhubung',
+    'monitor_last_seen' => 'Terakhir terlihat',
+    'monitor_with_desfases' => 'dengan selisih waktu hari ini',
+    'monitor_office_time' => 'Waktu kantor',
+    'monitor_no_timezone' => 'Tanpa zona waktu',
+    'monitor_updated' => 'Diperbarui',
+    'monitor_stale' => 'Server tidak merespons',
 ];

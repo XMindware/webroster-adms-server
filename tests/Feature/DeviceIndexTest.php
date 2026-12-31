@@ -53,4 +53,24 @@ class DeviceIndexTest extends TestCase
     {
         $this->actingAs(User::factory()->create())->get(route('devices.index'))->assertOk();
     }
+
+    public function test_monitor_shows_status_counts_and_the_same_numbers(): void
+    {
+        $this->oficina(1, 'Zeta');
+        foreach (['A' => 1, 'B' => 10, 'C' => 60] as $name => $minutes) {
+            $this->device($name, 1);
+            Device::where('name', $name)->update(['online' => now()->subMinutes($minutes)]);
+        }
+        $this->device('Never', null);
+        Device::where('name', 'Never')->update(['online' => null]);
+
+        $response = $this->actingAs(User::factory()->create())->get(route('devices.monitor'))->assertOk();
+
+        $this->assertEquals(
+            ['online' => 1, 'warning' => 1, 'offline' => 1, 'unknown' => 1],
+            $response->viewData('statuses')->all()
+        );
+        preg_match_all('/monitor-number">(\d+)</', $response->getContent(), $numbers);
+        $this->assertSame(['1', '2', '3', '4'], $numbers[1]);
+    }
 }
