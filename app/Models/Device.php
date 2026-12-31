@@ -52,51 +52,7 @@ class Device extends Model
 
     public function hayDesfasesHoy()
     {
-        $hayDesfases = false;
-
-        // Check if device has an office with timezone
-        if (!$this->oficina || !$this->oficina->timezone) {
-            // If no timezone info, use default behavior
-            $checadasHoy = Attendance::where('sn', $this->serial_number)
-                ->whereDate('created_at', now()->toDateString())
-                ->get();
-
-            foreach ($checadasHoy as $attendance) {
-                if ($attendance->created_at->diffInMinutes($attendance->timestamp) > 20) {
-                    $hayDesfases = true;
-                    break;
-                }
-            }
-            return $hayDesfases;
-        }
-
-        // Get today's range in office timezone and convert to UTC for querying
-        $officeTimezone = $this->oficina->timezone;
-        $startOfDayUtc = now($officeTimezone)->startOfDay()->setTimezone('UTC');
-        $endOfDayUtc = now($officeTimezone)->endOfDay()->setTimezone('UTC');
-
-        // Get today's attendances for this device based on office local date
-        $checadasHoy = Attendance::where('sn', $this->serial_number)
-            ->whereBetween('created_at', [$startOfDayUtc, $endOfDayUtc])
-            ->get();
-
-        // go through the attendances and check if there are differences between created_at and timestamp for more than 20min
-        foreach ($checadasHoy as $attendance) {
-            // Convert attendance timestamp to office timezone for proper comparison
-            $attendanceTimeInOfficeTz = $attendance->timestamp->setTimezone($officeTimezone);
-            
-            // Calculate difference in minutes between when the record was created and the actual attendance time
-            // Both times are now in the same timezone (office timezone)
-            $diffInMinutes = $attendance->created_at->setTimezone($officeTimezone)
-                ->diffInMinutes($attendanceTimeInOfficeTz);
-            
-            if ($diffInMinutes > 20) {
-                $hayDesfases = true;
-                break;
-            }
-        }
-        
-        return $hayDesfases;
+        return $this->getTimezoneDiscrepancyCount() > 0;
     }
 
     public function commands()
@@ -283,36 +239,23 @@ class Device extends Model
     }
     
     /**
-     * Get timezone discrepancy count for today
+     * Check-ins received today (office date) whose terminal time is more than
+     * 20 minutes away from when they reached this server.
      * @return int
      */
     public function getTimezoneDiscrepancyCount()
     {
-        if (!$this->oficina || !$this->oficina->timezone) {
-            return 0;
-        }
+        $appTimezone = config('app.timezone');
+        $officeTimezone = $this->oficina?->timezone ?: $appTimezone;
 
-        // Get today's range in office timezone and convert to UTC for querying
-        $officeTimezone = $this->oficina->timezone;
-        $startOfDayUtc = now($officeTimezone)->startOfDay()->setTimezone('UTC');
-        $endOfDayUtc = now($officeTimezone)->endOfDay()->setTimezone('UTC');
-
-        $checadasHoy = Attendance::where('sn', $this->serial_number)
-            ->whereBetween('created_at', [$startOfDayUtc, $endOfDayUtc])
-            ->get();
-        
-        $discrepancyCount = 0;
-        
-        foreach ($checadasHoy as $attendance) {
-            $attendanceTimeInOfficeTz = $attendance->timestamp->setTimezone($officeTimezone);
-            $diffInMinutes = $attendance->created_at->setTimezone($officeTimezone)
-                ->diffInMinutes($attendanceTimeInOfficeTz);
-            
-            if ($diffInMinutes > 20) {
-                $discrepancyCount++;
-            }
-        }
-        
-        return $discrepancyCount;
+        // created_at is stored in the app timezone, so the range must be too.
+        return Attendance::where('sn', $this->serial_number)
+            ->whereBetween('created_at', [
+                now($officeTimezone)->startOfDay()->setTimezone($appTimezone),
+                now($officeTimezone)->endOfDay()->setTimezone($appTimezone),
+            ])
+            ->get()
+            ->filter(fn (Attendance $a) => $a->desfaseMinutes($officeTimezone) > 20)
+            ->count();
     }
 }
